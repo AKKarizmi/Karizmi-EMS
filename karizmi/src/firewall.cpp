@@ -134,23 +134,64 @@ public:
         return result;
     }
 private:
+    // Names are not unique in INetFwRules. Check every matching object before
+    // touching it, including duplicates left by older recovery refreshes.
+    size_t ownedRuleCount(const std::wstring& name) {
+        Com<IUnknown> unknown; check(rules_->get__NewEnum(unknown.address()));
+        Com<IEnumVARIANT> iterator;
+        check(unknown->QueryInterface(IID_IEnumVARIANT, reinterpret_cast<void**>(iterator.address())));
+        size_t count = 0;
+        for (;;) {
+            VARIANT value; VariantInit(&value); ULONG fetched = 0;
+            const auto next = iterator->Next(1, &value, &fetched);
+            if (next == S_FALSE) { VariantClear(&value); break; }
+            if (FAILED(next)) { VariantClear(&value); check(next); }
+            Com<INetFwRule> rule;
+            const auto query = value.vt == VT_DISPATCH && value.pdispVal ?
+                value.pdispVal->QueryInterface(__uuidof(INetFwRule), reinterpret_cast<void**>(rule.address())) : E_NOINTERFACE;
+            VariantClear(&value); check(query);
+            auto text = [&](auto getter) {
+                BSTR actual = nullptr; check((rule.p->*getter)(&actual));
+                std::wstring result = actual ? actual : L""; SysFreeString(actual); return result;
+            };
+            if (text(&INetFwRule::get_Name) != name) continue;
+            if (_wcsicmp(text(&INetFwRule::get_ApplicationName).c_str(), path_.c_str()) ||
+                text(&INetFwRule::get_Grouping) != L"Karizmi Exam temporary access") throw Failure{E_ACCESSDENIED};
+            ++count;
+        }
+        return count;
+    }
     void put(const RuleSpec& spec, const FirewallRequest& request) {
         Com<INetFwRule> rule;
-        check(CoCreateInstance(__uuidof(NetFwRule), nullptr, CLSCTX_INPROC_SERVER, __uuidof(INetFwRule), reinterpret_cast<void**>(rule.address())));
         const auto name = prefix_ + L"." + spec.suffix;
+        auto count = ownedRuleCount(name);
+        if (count > 1) { eraseRule(spec.suffix); count = 0; }
+        const bool existing = count == 1;
+        if (existing) {
+            check(rules_->Item(Bstr(name), rule.address()));
+            // A successful readback makes an unchanged recovery refresh a no-op.
+            try { verify(rule.p, spec, request); return; } catch (const Failure&) {}
+            // Do not expose a partially updated rule while changing its scope.
+            check(rule->put_Enabled(VARIANT_FALSE));
+        } else {
+            check(CoCreateInstance(__uuidof(NetFwRule), nullptr, CLSCTX_INPROC_SERVER, __uuidof(INetFwRule), reinterpret_cast<void**>(rule.address())));
+        }
         check(rule->put_Name(Bstr(name))); check(rule->put_Grouping(Bstr(L"Karizmi Exam temporary access")));
         check(rule->put_Description(Bstr(L"Temporary access owned by the running Karizmi application. Removed on Exit.")));
         check(rule->put_ApplicationName(Bstr(path_))); check(rule->put_Protocol(spec.protocol));
         check(rule->put_LocalPorts(Bstr(spec.port)));
-        if (role_ == Role::Teacher) check(rule->put_RemotePorts(Bstr(std::to_wstring(request.discovery))));
+        check(rule->put_RemotePorts(Bstr(role_ == Role::Teacher ? std::to_wstring(request.discovery) : L"*")));
         check(rule->put_LocalAddresses(Bstr(spec.locals))); check(rule->put_RemoteAddresses(Bstr(spec.addresses)));
         check(rule->put_Direction(NET_FW_RULE_DIR_IN)); check(rule->put_Action(NET_FW_ACTION_ALLOW));
         check(rule->put_Profiles(NET_FW_PROFILE2_DOMAIN | NET_FW_PROFILE2_PRIVATE | NET_FW_PROFILE2_PUBLIC));
         check(rule->put_EdgeTraversal(VARIANT_FALSE)); check(rule->put_Enabled(VARIANT_TRUE));
-        check(rules_->Add(rule.p));
+        if (!existing) check(rules_->Add(rule.p));
         Com<INetFwRule> readback; check(rules_->Item(Bstr(name), readback.address()));
+        verify(readback.p, spec, request);
+    }
+    void verify(INetFwRule* readback, const RuleSpec& spec, const FirewallRequest& request) {
         auto stringValue = [&](auto getter) {
-            BSTR actual = nullptr; check((readback.p->*getter)(&actual));
+            BSTR actual = nullptr; check((readback->*getter)(&actual));
             std::wstring value = actual ? actual : L""; SysFreeString(actual); return value;
         };
         VARIANT_BOOL enabled = VARIANT_FALSE; check(readback->get_Enabled(&enabled));
@@ -168,8 +209,14 @@ private:
             direction != NET_FW_RULE_DIR_IN || action != NET_FW_ACTION_ALLOW || edge != VARIANT_FALSE) throw Failure{E_FAIL};
     }
     void eraseRule(const std::wstring& suffix) {
-        auto hr = rules_->Remove(Bstr(prefix_ + L"." + suffix));
-        if (FAILED(hr) && hr != HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)) check(hr);
+        const auto name = prefix_ + L"." + suffix;
+        auto count = ownedRuleCount(name);
+        while (count) {
+            check(rules_->Remove(Bstr(name)));
+            const auto remaining = ownedRuleCount(name);
+            if (remaining >= count) throw Failure{E_FAIL};
+            count = remaining;
+        }
     }
     void remove() { for (const auto* suffix : {L"Discovery", L"Bootstrap", L"Stream"}) eraseRule(suffix); }
     std::wstring diagnose() {

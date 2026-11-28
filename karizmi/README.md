@@ -1,5 +1,7 @@
 # Karizmi Teacher and Student
 
+Offline Teacher licensing is documented in [LICENSING.md](LICENSING.md). Latest packages use `out-license-status`: Teacher has a clickable license-state button and live remaining-time dialog. The owner GUI issues standard licenses or 1-1,440 minute test licenses with no grace (default 30 minutes). New licenses use format version 2; existing version-1 standard licenses remain accepted. The three-day trial and standard seven-day grace remain. The current package embeds the public key verified against `Hamza.klic`. Student consent/pairing and GPL obligations remain applicable.
+
 ## Current validation context
 
 An earlier version of Karizmi EMS was successfully tested by the developer using three physical laptops connected over a local area network. This is a developer-reported functional testing milestone and does not constitute comprehensive validation of the latest build.

@@ -13,7 +13,7 @@ std::vector<Candidate> DiscoveryCatalog::current(Tick time) const {
     for(const auto& [id,entry]:entries_) if(time-entry.seen<15000) result.push_back(entry.candidate);
     return result;
 }
-ClassroomResources::ClassroomResources() : scanner_([this] {
+ClassroomResources::ClassroomResources(std::shared_ptr<LicenseManager> entitlement) : licensing(entitlement?std::move(entitlement):std::make_shared<LicenseManager>()),scanner_([this] {
     Tick next = 0;
     while (!stop_) {
         if (scan_.exchange(false) || now() >= next) {

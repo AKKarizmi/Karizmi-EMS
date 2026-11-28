@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "firewall.h"
+#include "licensing.h"
 #include <functional>
 namespace karizmi {
 class DiscoveryCatalog {
@@ -14,7 +15,7 @@ private:
 // One owner per Teacher application; never one discovery scanner/helper per peer.
 class ClassroomResources {
 public:
-    ClassroomResources();
+    explicit ClassroomResources(std::shared_ptr<LicenseManager> entitlement = {});
     ~ClassroomResources();
     std::vector<Candidate> candidates() const;
     void scanNow();
@@ -23,6 +24,7 @@ public:
     void release();
     bool ready() const { return ready_; }
     FirewallResult setup(HWND owner, bool remove);
+    std::shared_ptr<LicenseManager> licensing;
 private:
     mutable std::mutex mutex_;
     DiscoveryCatalog catalog_;

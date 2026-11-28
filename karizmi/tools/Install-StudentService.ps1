@@ -4,7 +4,7 @@ param()
 $ErrorActionPreference = 'Stop'
 $serviceName = 'KarizmiStudent'
 $destination = Join-Path $env:ProgramFiles 'Karizmi Student'
-$files = @('KarizmiStudent.exe','KarizmiStudentService.exe','vnchooks.dll','LICENSE','Botan-LICENSE.txt','README.md','SERVICE.md','CLASSROOM.md','RECOVERY-VALIDATION.md','UI-VALIDATION.md','Install-StudentService.ps1','Uninstall-StudentService.ps1')
+$files = @('KarizmiStudent.exe','KarizmiStudentService.exe','vnchooks.dll','LICENSE','Botan-LICENSE.txt','README.md','SERVICE.md','CLASSROOM.md','RECOVERY-VALIDATION.md','UI-VALIDATION.md','LICENSING.md','Install-StudentService.ps1','Uninstall-StudentService.ps1')
 if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) { throw 'Karizmi Student service already exists. Uninstall it before installing a replacement.' }
 if (Test-Path -LiteralPath $destination) { throw "Installation directory already exists: $destination. Remove the old installation first; existing directories are never trusted for a SYSTEM service." }
 foreach ($file in $files) {

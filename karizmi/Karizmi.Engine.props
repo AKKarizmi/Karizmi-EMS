@@ -34,6 +34,6 @@
     <ResourceCompile Include="$(KarizmiRoot)branding.rc" />
   </ItemGroup>
   <ItemDefinitionGroup Condition="'$(MSBuildProjectName)'=='vncviewer' Or '$(MSBuildProjectName)'=='winvnc'">
-    <Link><AdditionalDependencies>karizmi_app.lib;karizmi_network.lib;karizmi_security.lib;karizmi_core.lib;botan-3.lib;bcrypt.lib;crypt32.lib;iphlpapi.lib;ole32.lib;oleaut32.lib;advapi32.lib;shell32.lib;comctl32.lib;user32.lib;gdi32.lib;shlwapi.lib;zlib.lib;zstd.lib;lzma.lib;jpeg.lib;turbojpeg.lib;libsodium.lib;minizip-ng.lib;bz2.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
+    <Link><AdditionalDependencies>karizmi_app.lib;karizmi_network.lib;karizmi_licensing.lib;karizmi_security.lib;karizmi_core.lib;botan-3.lib;bcrypt.lib;crypt32.lib;iphlpapi.lib;ole32.lib;oleaut32.lib;advapi32.lib;shell32.lib;comctl32.lib;comdlg32.lib;user32.lib;gdi32.lib;shlwapi.lib;zlib.lib;zstd.lib;lzma.lib;jpeg.lib;turbojpeg.lib;libsodium.lib;minizip-ng.lib;bz2.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
   </ItemDefinitionGroup>
 </Project>

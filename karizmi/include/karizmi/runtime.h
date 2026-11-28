@@ -25,7 +25,7 @@ struct DisplayState {
 // window work to their UI thread; no UI callback holds a session mutex.
 class Runtime {
 public:
-    Runtime(Role role, Engine& engine, std::shared_ptr<ClassroomResources> classroom = {});
+    Runtime(Role role, Engine& engine, std::shared_ptr<ClassroomResources> classroom = {}, std::shared_ptr<LicenseManager> entitlement = {});
     ~Runtime();
     void shutdown();
     void suspend();
@@ -76,6 +76,7 @@ private:
     std::unique_ptr<DiscoveryResponder> discovery_;
     AttemptLimiter limiter_;
     std::shared_ptr<ClassroomResources> classroom_;
+    std::shared_ptr<LicenseManager> licensing_;
     std::optional<Candidate> target_;
     ApprovalStore approvals_;
     std::atomic_bool preserveApproval_=false;

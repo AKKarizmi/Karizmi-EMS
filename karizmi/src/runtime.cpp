@@ -27,7 +27,7 @@ void expect(SecureConnection& channel, Message type, Tick deadline) {
     auto packet = channel.receive(deadline); if (!packet || packet->type != type || !packet->payload.empty()) throw std::runtime_error("Unexpected session state");
 }
 }
-Runtime::Runtime(Role role, Engine& engine, std::shared_ptr<ClassroomResources> classroom) : role_(role), engine_(engine), session_(role), firewall_(role), classroom_(std::move(classroom)), approvals_(role) { randomBytes(instance_); label_ = deviceName(); }
+Runtime::Runtime(Role role, Engine& engine, std::shared_ptr<ClassroomResources> classroom,std::shared_ptr<LicenseManager> entitlement) : role_(role), engine_(engine), session_(role), firewall_(role), classroom_(std::move(classroom)), approvals_(role) { randomBytes(instance_); label_ = deviceName();if(role_==Role::Teacher)licensing_=entitlement?std::move(entitlement):(classroom_?classroom_->licensing:std::make_shared<LicenseManager>()); }
 Runtime::~Runtime() { shutdown(); }
 void Runtime::shutdown() { if (stop_.exchange(true)) return; suspend(); if (worker_.joinable()) worker_.join(); discovery_.reset(); erase(token_); erase(pendingToken_); erase(previousToken_); }
 void Runtime::status(const std::string& text) { std::lock_guard lock(mutex_); status_ = text; }
@@ -56,6 +56,7 @@ void Runtime::startStudent() {
 }
 void Runtime::connectTeacher(const std::string& code) {
     if (role_ != Role::Teacher || !validCode(code)) throw std::runtime_error("Enter the eight-digit pairing code.");
+    licensing_->requireNew();
     const auto state = session_.snapshot().state;
     if (state != State::Ready && state != State::Ended) throw std::runtime_error("Disconnect the current student before switching.");
     if (worker_.joinable()) worker_.join();
@@ -96,6 +97,10 @@ void Runtime::restoreApproval(const Approval& record) {
 void Runtime::resumeLoop() {
     try {
         while(!stop_ && !cancel_ && !(classroom_?classroom_->ready():firewallReady_.load()))std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        while(!stop_ && !cancel_ && licensing_ && !licensing_->admit(peer_)) {
+            status("License required for a new exam: "+licensing_->status().message);
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        }
         if(!stop_ && !cancel_) {
             auto stream=role_==Role::Student?recoverStudent():recoverTeacher();
             if(stream) { {std::lock_guard lock(mutex_);current_=stream;} activeLoop(stream); }
@@ -104,6 +109,7 @@ void Runtime::resumeLoop() {
     if(role_==Role::Student && !stop_)studentLoop();
 }
 void Runtime::disconnect() {
+    if(licensing_)licensing_->revoke(peer_);
     preserveApproval_=false;approvals_.remove(peer_);
     controlIntent_ = false;
     revokePending_ = false;
@@ -160,6 +166,7 @@ bool Runtime::firewall(AccessMode mode, const std::string& peer) {
     auto result = firewall_.configure(nullptr, request); if (result.error) { status("Firewall update failed. Reopen setup; managed restrictions may block access."); return false; } return true;
 }
 void Runtime::endSession(const std::string& reason) {
+    if(licensing_)licensing_->revoke(peer_);
     engine_.control(false); engine_.releaseInput(); engine_.detach();
     if(!preserveApproval_)approvals_.remove(peer_);
     session_.disconnect(); erase(token_); erase(pendingToken_); erase(previousToken_); previousTokenDeadline_ = 0; havePendingToken_ = false;
@@ -219,6 +226,7 @@ Secret Runtime::receiveSecret(SecureConnection& channel, Message type, Tick dead
 }
 void Runtime::establish(PairedCandidate pair, bool student) {
     if (!confirmPair(pair)) throw std::runtime_error("Pairing was declined, expired, or cancelled.");
+    if(!student && !licensing_->admit(pair.peer))throw std::runtime_error("License does not permit a new student session");
     peer_ = pair.peer; peerLabel_=pair.label; peerBootstrap_ = pair.endpoint.port ? pair.endpoint.port : BootstrapPort;
     auto ticket = pair.channel->exporter("screen transport"); Wipe wipe{ticket};
     std::shared_ptr<SecureConnection> stream;

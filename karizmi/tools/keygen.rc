@@ -1,0 +1,23 @@
+#include <windows.h>
+#include "keygen_resources.h"
+
+IDI_KARIZMI ICON "branding/karizmi.ico"
+
+IDD_KEYGEN DIALOGEX 0, 0, 332, 233
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Karizmi EMS Key Generator"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "Publisher signing keys", IDC_HEADING, 16, 13, 300, 24
+    LTEXT "Choose a private folder for the encrypted signing key and the public verification key.", -1, 16, 41, 300, 23
+    LTEXT "&Output folder", -1, 16, 69, 300, 10
+    EDITTEXT IDC_FOLDER, 16, 82, 243, 15, ES_AUTOHSCROLL | ES_READONLY
+    PUSHBUTTON "&Browse...", IDC_BROWSE, 265, 81, 51, 17
+    LTEXT "&Passphrase (12 to 256 printable ASCII characters)", -1, 16, 107, 300, 10
+    EDITTEXT IDC_PASSPHRASE, 16, 120, 300, 15, ES_PASSWORD | ES_AUTOHSCROLL
+    LTEXT "C&onfirm passphrase", -1, 16, 144, 300, 10
+    EDITTEXT IDC_CONFIRMATION, 16, 157, 300, 15, ES_PASSWORD | ES_AUTOHSCROLL
+    LTEXT "Keep the private key offline. Use only the public file in Teacher builds.", IDC_STATUS, 16, 180, 300, 23
+    DEFPUSHBUTTON "&Generate keys", IDOK, 187, 208, 77, 17
+    PUSHBUTTON "Close", IDCANCEL, 269, 208, 47, 17
+END

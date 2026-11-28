@@ -10,6 +10,52 @@ struct ClassroomWindow {
     NOTIFYICONDATAW tray{};
     std::future<FirewallResult> firewallTask;
     Tick nextPaint=0; int selected=-1;
+    Tick nextLicenseCheck=0;
+    static std::string licenseDetails(const LicenseStatus& state) {
+        std::string text=state.message+"\n\nInstallation ID: "+installationText(state.installation);
+        if(!state.license && state.trialEnds)text+="\nFree trial deadline: "+licenseDate(state.trialEnds);
+        if(state.license){auto& license=*state.license;text+="\nOrganization: "+license.organization+"\nKind: "+(license.kind==LicenseKind::Test?std::string("TEST - no grace"):std::string("Standard"))+"\nValid from: "+licenseDate(license.starts)+"\nExpiry: "+licenseDate(license.expires);
+            if(license.grace)text+="\nGrace deadline: "+licenseDate(license.expires+license.grace);text+="\nStudent allowance: 10";}
+        return text+"\n\nAn exam already running may finish after expiry. New students and new exams require an active license, trial or applicable grace. No internet is required.";
+    }
+    void showLicenseStatus(const LicenseStatus& state) {
+        SetWindowTextW(child(210),wide(licenseStatusLabel(state)).c_str());
+        EnableWindow(child(203),state.newSessions);
+    }
+    struct LicenseDialogContext {ClassroomWindow* owner;PFTASKDIALOGCALLBACK observer;LONG_PTR observerData;Tick refreshed=0;};
+    static HRESULT CALLBACK licenseDialogCallback(HWND dialog,UINT message,WPARAM w,LPARAM l,LONG_PTR data) {
+        auto& context=*reinterpret_cast<LicenseDialogContext*>(data);
+        if(message==TDN_CREATED || (message==TDN_TIMER && GetTickCount64()-context.refreshed>=1000)){
+            context.refreshed=GetTickCount64();
+            try{auto state=context.owner->resources->licensing->status();context.owner->showLicenseStatus(state);
+                auto heading=wide(licenseRemaining(state)),content=wide(licenseDetails(state));
+                SendMessageW(dialog,TDM_SET_ELEMENT_TEXT,TDE_MAIN_INSTRUCTION,reinterpret_cast<LPARAM>(heading.c_str()));
+                SendMessageW(dialog,TDM_SET_ELEMENT_TEXT,TDE_CONTENT,reinterpret_cast<LPARAM>(content.c_str()));
+            }catch(...){SetWindowTextW(dialog,L"Karizmi Teacher - License unavailable");}
+        }
+        return context.observer?context.observer(dialog,message,w,l,context.observerData):S_OK;
+    }
+    void licenseWindow(PFTASKDIALOGCALLBACK observer=nullptr,LONG_PTR observerData=0) {
+        for(;;) {
+            auto state=resources->licensing->status();
+            std::string text=licenseDetails(state);
+            auto content=wide(text);TASKDIALOG_BUTTON choices[]={{5001,L"Export activation request"},{5002,L"Import signed license"}};
+            auto heading=wide(licenseRemaining(state));LicenseDialogContext context{this,observer,observerData};
+            TASKDIALOGCONFIG dialog{};dialog.cbSize=sizeof(dialog);dialog.hwndParent=window;dialog.dwFlags=TDF_ALLOW_DIALOG_CANCELLATION|TDF_SIZE_TO_CONTENT|TDF_CALLBACK_TIMER;dialog.pszWindowTitle=L"Karizmi Teacher - License";dialog.pszMainInstruction=heading.c_str();dialog.pszContent=content.c_str();dialog.cButtons=2;dialog.pButtons=choices;dialog.dwCommonButtons=TDCBF_CLOSE_BUTTON;
+            dialog.pfCallback=licenseDialogCallback;dialog.lpCallbackData=reinterpret_cast<LONG_PTR>(&context);
+            int choice=0;auto result=TaskDialogIndirect(&dialog,&choice,nullptr,nullptr);
+            if(FAILED(result))throw std::runtime_error("Cannot open License window (HRESULT "+std::to_string(uint32_t(result))+")");
+            if(choice!=5001 && choice!=5002)return;
+            wchar_t file[32768]{};OPENFILENAMEW picker{};picker.lStructSize=sizeof(picker);picker.hwndOwner=window;picker.lpstrFile=file;picker.nMaxFile=32768;picker.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST;
+            bool exporting=choice==5001;picker.lpstrFilter=exporting?L"Activation request (*.kreq)\0*.kreq\0\0":L"Signed license (*.klic)\0*.klic\0\0";picker.lpstrDefExt=exporting?L"kreq":L"klic";
+            if(exporting){wcscpy_s(file,L"Teacher-activation.kreq");picker.Flags|=OFN_OVERWRITEPROMPT;}else picker.Flags|=OFN_FILEMUSTEXIST;
+            if(!(exporting?GetSaveFileNameW(&picker):GetOpenFileNameW(&picker)))continue;
+            try {if(exporting)resources->licensing->exportRequest(file);else resources->licensing->importFile(file);MessageBoxW(window,exporting?L"Activation request exported. Send this file to the publisher.":L"License imported. Entitlement is updated immediately.",L"Karizmi License",MB_OK|MB_ICONINFORMATION);}
+            catch(const std::exception& error){MessageBoxW(window,wide(error.what()).c_str(),L"Karizmi License",MB_OK|MB_ICONERROR);}
+            nextLicenseCheck=0;
+            showLicenseStatus(resources->licensing->status());
+        }
+    }
     TeacherKeyFilter keys;HWND previousForeground{};
     Runtime* focusTarget(HWND source) {
         if(callbacks.window_peer) {
@@ -36,7 +82,7 @@ struct ClassroomWindow {
     void layout() {
         RECT area{}; GetClientRect(window,&area); int width=MulDiv(area.right,96,dpi), height=MulDiv(area.bottom,96,dpi);
         auto move=[&](int id,int x,int y,int w,int h) { MoveWindow(child(id),scale(x),scale(y),scale(w),scale(h),TRUE); };
-        move(200,20,16,width-40,32); move(201,20,62,260,height-280);
+        move(200,20,16,width-270,32);move(210,width-230,16,210,32); move(201,20,62,260,height-280);
         move(202,20,height-176,130,32); move(203,160,height-176,120,32);
         move(204,20,height-132,125,32); move(205,155,height-132,125,32);
         move(206,20,height-88,260,32); move(207,20,height-46,width-130,36); move(208,width-100,height-46,80,30);
@@ -74,6 +120,7 @@ struct ClassroomWindow {
         add(L"BUTTON",L"Set up exam &connection",206,WS_TABSTOP); SendMessageW(child(206),BCM_SETSHIELD,0,TRUE);
         add(L"STATIC",L"Scanning local network…",207); add(L"BUTTON",L"E&xit",208,WS_TABSTOP);
         add(L"STATIC",L"Selected student's pairing code:",209);
+        add(L"BUTTON",L"&License",210,WS_TABSTOP);
         for(int i=0;i<10;++i) add(L"BUTTON",L"",220+i,BS_OWNERDRAW|BS_NOTIFY|WS_TABSTOP);
         fonts(); layout(); addTray(); SetTimer(window,1,100,nullptr);
         ApprovalStore store(Role::Teacher);
@@ -90,11 +137,12 @@ struct ClassroomWindow {
         SetWindowPos(ui->window,nullptr,0,0,bounds.right-bounds.left,bounds.bottom-bounds.top,SWP_NOMOVE|SWP_NOZORDER);
         return ui;
     }
-    void endExam() { for(auto& peer:peers) peer.ui->app.disconnect(); }
+    void endExam() { for(auto& peer:peers) peer.ui->app.disconnect();resources->licensing->endExam(); }
     void pair() {
         int index=int(SendMessageW(child(201),LB_GETCURSEL,0,0));
         if(index<0 || index>=int(discoveries.size())) throw std::runtime_error("Select a discovered Student first.");
         if(!resources->ready()) throw std::runtime_error("Use Set up exam connection before pairing.");
+        resources->licensing->requireNew();
         auto target=discoveries[index]; wchar_t code[9]{}; GetWindowTextW(child(202),code,9);
         std::string value; for(auto c:std::wstring(code)) value+=char(c);
         if(!validCode(value)) throw std::runtime_error("Enter eight decimal digits.");
@@ -115,6 +163,11 @@ struct ClassroomWindow {
         peers.push_back({target.instance,std::move(ui)}); SetWindowTextW(child(202),L"");
     }
     void tick() {
+        if(now()>=nextLicenseCheck) {
+            nextLicenseCheck=now()+60000;auto license=resources->licensing->status();
+            showLicenseStatus(license);
+            if(!license.newSessions)status(wide(license.message+" Open License to activate or renew."));
+        }
         checkControlFocus();
         dispatchControlHandoff();
         for(auto& peer:peers) {
@@ -185,6 +238,7 @@ struct ClassroomWindow {
             } else if(id==203) pair();
             else if(id==204) { resources->scanNow(); status(wide(resources->diagnostic())); }
             else if(id==205) { endExam(); status(L"Exam ended. Fresh pairing is required to connect again."); }
+            else if(id==210) licenseWindow();
             else if(id==206 && !firewallTask.valid()) { EnableWindow(child(206),FALSE); firewallTask=std::async(std::launch::async,[this]{return resources->setup(window,false);}); }
             else if(id==208) { for(auto& peer:peers)peer.ui->app.suspend(); DestroyWindow(window); }
         } catch(const std::exception& error) { status(wide(error.what())); }

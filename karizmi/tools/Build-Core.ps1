@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$SkipDownload, [switch]$CoreOnly)
+param([switch]$SkipDownload, [switch]$CoreOnly, [string]$LicensePublicKeyFile = '')
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
@@ -35,13 +35,15 @@ try {
             & python -c 'import sys,tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2],filter="data")' $archive $vendor
             if ($LASTEXITCODE) { throw 'Botan extraction failed. Python 3.12+ is required.' }
         }
-        & python (Join-Path $source 'configure.py') --cc=msvc --os=windows --cpu=x86_64 --build-targets=static --with-build-dir=karizmi/vendor/botan-build --minimized-build --enable-modules=srp6,tls13,auto_rng,system_rng,hkdf,sha2_32,aes,gcm,x25519,hex --without-documentation --msvc-runtime=MT --extra-cxxflags=/FIalgorithm
+        & python (Join-Path $source 'configure.py') --cc=msvc --os=windows --cpu=x86_64 --build-targets=static --build-tool=ninja --with-build-dir=karizmi/vendor/botan-build --minimized-build --enable-modules=srp6,tls13,auto_rng,system_rng,hkdf,sha2_32,aes,gcm,x25519,hex,ed25519,pbkdf2,cbc,pem,pbes2 --without-documentation --msvc-runtime=MT --extra-cxxflags=/FIalgorithm
         if ($LASTEXITCODE) { throw 'Botan configuration failed.' }
-        & nmake /nologo /f karizmi/vendor/botan-build/Makefile
+        & ninja -f karizmi/vendor/botan-build/build.ninja -j 4
         if ($LASTEXITCODE) { throw 'Botan compilation failed.' }
     }
     $security = if ($CoreOnly) { 'OFF' } else { 'ON' }
-    & cmake -S karizmi -B karizmi/build/release -G Ninja -DCMAKE_BUILD_TYPE=Release "-DKARIZMI_SECURITY=$security"
+    $licenseKey = ''
+    if ($LicensePublicKeyFile) { $licenseKey = (Get-Content -LiteralPath $LicensePublicKeyFile -Raw).Trim(); if ($licenseKey -notmatch '^[0-9A-Fa-f]{64}$') { throw 'Expected an Ed25519 public key hex file.' } }
+    & cmake --fresh -S karizmi -B karizmi/build/release -G Ninja -DCMAKE_BUILD_TYPE=Release "-DKARIZMI_SECURITY=$security" "-DKARIZMI_LICENSE_PUBLIC_KEY_HEX=$licenseKey"
     if ($LASTEXITCODE) { throw 'Karizmi configuration failed.' }
     & cmake --build karizmi/build/release
     if ($LASTEXITCODE) { throw 'Karizmi compilation failed.' }

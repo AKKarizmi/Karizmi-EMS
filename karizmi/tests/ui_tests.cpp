@@ -1,7 +1,11 @@
 #include "../src/app.cpp"
+#include "license_test_storage.h"
 #include <fstream>
 #include <iostream>
 #include <filesystem>
+#include <botan/auto_rng.h>
+#include <botan/ed25519.h>
+#include <botan/pubkey.h>
 
 namespace {
 void require(bool condition, const char* message) {
@@ -71,6 +75,8 @@ void verify(App& application) {
 }
 }
 int main() try {
+    TestLicenseStorage licenseStorage;
+    auto testResources=std::make_shared<ClassroomResources>(licenseStorage.manager);
     {
         TeacherKeyFilter filter;
         auto event=[](UINT type,WPARAM key,LPARAM flags=0){MSG message{};message.message=type;message.wParam=key;message.lParam=flags;return message;};
@@ -102,7 +108,7 @@ int main() try {
     std::filesystem::create_directories("ui-screenshots");
     unsigned checked = 0;
     for (auto role : {Role::Teacher,Role::Student}) {
-        App application(role,instance,{});
+        App application(role,instance,{},role==Role::Teacher?testResources:nullptr);
         HWND window = CreateWindowExW(0,definition.lpszClassName,role == Role::Teacher ? L"Karizmi Teacher" : L"Karizmi Student",MainStyle,0,0,620,610,nullptr,nullptr,instance,&application);
         require(window != nullptr,"Cannot create test window"); KillTimer(window,1);
         ShowWindow(window,SW_SHOWNOACTIVATE);
@@ -132,7 +138,7 @@ int main() try {
     definition.lpfnWndProc=classroomProc; definition.lpszClassName=L"KarizmiClassroomTest";
     require(RegisterClassW(&definition)!=0,"Cannot register classroom test window");
     {
-        ClassroomWindow classroom{instance,{},96,{}, {}};
+        ClassroomWindow classroom{instance,{},96,{}, {},false,testResources};
         classroom.restoreSavedApprovals=false;
         HWND window=CreateWindowExW(0,definition.lpszClassName,L"Karizmi Classroom layout",MainStyle,0,0,1000,800,nullptr,nullptr,instance,&classroom);
         KillTimer(window,1); ShowWindow(window,SW_SHOWNOACTIVATE);
@@ -157,6 +163,48 @@ int main() try {
         DestroyWindow(mapping.a);DestroyWindow(mapping.b);
         for(auto& peer:classroom.peers)DestroyWindow(peer.ui->window);classroom.peers.clear();classroom.selected=-1;
         classroom.callbacks={};
+        require(classroom.child(210)!=nullptr,"License entry point missing");
+        // Earlier independent test windows post WM_QUIT on destruction. A
+        // modal dialog must not inherit those synthetic application exits.
+        MSG staleQuit{};while(PeekMessageW(&staleQuit,nullptr,WM_QUIT,WM_QUIT,PM_REMOVE)){}
+        bool licenseCaptured=false;
+        classroom.licenseWindow(+[](HWND dialog,UINT message,WPARAM elapsed,LPARAM,LONG_PTR context)->HRESULT{
+            if(message==TDN_CREATED){
+                ShowWindow(dialog,SW_SHOWNOACTIVATE);RedrawWindow(dialog,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW);
+                try {saveWindow(dialog,"ui-screenshots/LicenseDialog.bmp");*reinterpret_cast<bool*>(context)=true;}catch(...){}
+                PostMessageW(dialog,TDM_CLICK_BUTTON,IDCLOSE,0);
+            }
+            return S_OK;
+        },reinterpret_cast<LONG_PTR>(&licenseCaptured));
+        require(licenseCaptured,"License dialog unavailable");
+        // A real signed test license crosses expiry while this dialog stays
+        // open. Only the injected clock advances; machine time is untouched.
+        {
+            std::string countdownFailure;
+            std::thread isolated([&]{try{
+            TestLicenseStorage storage;LicenseTime utc=licenseUtc()+3600;Tick mono=1000;
+            Botan::AutoSeeded_RNG rng;Botan::Ed25519_PrivateKey key(rng);
+            auto manager=std::make_shared<LicenseManager>(storage.directory,key.raw_public_key_bits(),LicenseClock{[&]{return utc;},[&]{return mono;}});
+            License test;test.installation=manager->status().installation;randomBytes(test.id);test.organization="Countdown test";test.issued=utc;test.starts=utc;test.expires=utc+60;test.kind=LicenseKind::Test;test.grace=0;
+            auto payload=licensePayload(test);Botan::PK_Signer signer(key,rng,"Pure");auto path=storage.directory/L"countdown.klic";
+            writeLicenseFile(path,licenseEnvelope(payload,signer.sign_message(payload,rng)));manager->importFile(path);
+            ClassroomWindow classroom{instance,{},96,{}, {},false,std::make_shared<ClassroomResources>(manager)};
+            HWND countdownWindow=CreateWindowW(L"KarizmiClassroomTest",L"Countdown test",MainStyle,0,0,1000,800,nullptr,nullptr,instance,&classroom);require(countdownWindow!=nullptr,"Cannot create countdown test parent");KillTimer(countdownWindow,1);
+            classroom.showLicenseStatus(manager->status());wchar_t statusLabel[80]{};GetWindowTextW(classroom.child(210),statusLabel,80);require(std::wstring(statusLabel)==L"Test: Active","Imported test status not reflected in button");
+            utc+=58;mono+=58000;
+            struct Countdown {LicenseTime* utc;Tick* mono;ClassroomWindow* classroom;int stage=0;bool passed=false;Tick started=GetTickCount64();} context{&utc,&mono,&classroom};
+            classroom.licenseWindow(+[](HWND dialog,UINT message,WPARAM elapsed,LPARAM,LONG_PTR data)->HRESULT{
+                auto& test=*reinterpret_cast<Countdown*>(data);
+                if(message==TDN_CREATED){test.stage=1;(*test.utc)++;*test.mono+=1000;ShowWindow(dialog,SW_SHOWNOACTIVATE);RedrawWindow(dialog,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW);try{saveWindow(dialog,"ui-screenshots/TestLicenseCountdown.bmp");}catch(...){} }
+                if(message==TDN_TIMER){auto elapsedTime=GetTickCount64()-test.started;
+                    if(test.stage==1 && elapsedTime>=1200){test.stage=2;(*test.utc)++;*test.mono+=1000;}
+                    else if(test.stage==2 && elapsedTime>=2400){wchar_t label[80]{};GetWindowTextW(test.classroom->child(210),label,80);test.passed=std::wstring(label)==L"License: Expired" && !IsWindowEnabled(test.classroom->child(203));PostMessageW(dialog,TDM_CLICK_BUTTON,IDCLOSE,0);}
+                    if(elapsedTime>7000)PostMessageW(dialog,TDM_CLICK_BUTTON,IDCLOSE,0);
+                }return S_OK;
+            },reinterpret_cast<LONG_PTR>(&context));
+            DestroyWindow(countdownWindow);std::filesystem::remove(path);require(context.passed,"Open License dialog did not refresh across test expiry");
+            }catch(const std::exception& e){countdownFailure=e.what();}});isolated.join();require(countdownFailure.empty(),countdownFailure.c_str());
+        }
         for(UINT dpi:{96u,120u,144u,192u}) for(int width:{900,1200}) {
             RECT bounds{0,0,MulDiv(width,dpi,96),MulDiv(720,dpi,96)};
             AdjustWindowRectExForDpi(&bounds,MainStyle,FALSE,0,GetDpiForWindow(window));

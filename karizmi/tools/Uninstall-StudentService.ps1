@@ -16,7 +16,7 @@ if ($service) {
 if (Test-Path -LiteralPath $destination) {
     $directory = Get-Item -LiteralPath $destination
     if ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Refusing cleanup through a reparse point.' }
-    foreach ($file in @('KarizmiStudent.exe','KarizmiStudentService.exe','vnchooks.dll','LICENSE','Botan-LICENSE.txt','README.md','SERVICE.md','CLASSROOM.md','RECOVERY-VALIDATION.md','UI-VALIDATION.md','Install-StudentService.ps1','Uninstall-StudentService.ps1')) {
+    foreach ($file in @('KarizmiStudent.exe','KarizmiStudentService.exe','vnchooks.dll','LICENSE','Botan-LICENSE.txt','README.md','SERVICE.md','CLASSROOM.md','RECOVERY-VALIDATION.md','UI-VALIDATION.md','LICENSING.md','Install-StudentService.ps1','Uninstall-StudentService.ps1')) {
         $path = Join-Path $destination $file
         if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force }
     }

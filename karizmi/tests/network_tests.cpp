@@ -5,6 +5,7 @@
 #include "karizmi/pairing.h"
 #include "karizmi/approvals.h"
 #include "karizmi/runtime.h"
+#include "license_test_storage.h"
 #include <future>
 #include <iostream>
 #include <stdexcept>
@@ -44,13 +45,13 @@ struct RuntimeRecoveryTest {
         runtime.disconnect();CHECK(runtime.display().session.state==State::Ended);
         CHECK(!runtime.session_.authenticates(peer,token,now()));erase(token);
     }
-    static void engineFailureEntersRecovery(std::shared_ptr<SecureConnection> stream) {
+    static void engineFailureEntersRecovery(std::shared_ptr<SecureConnection> stream,std::shared_ptr<LicenseManager> entitlement) {
         struct FailingEngine : IdleEngine {
             void attach(std::shared_ptr<SecureConnection>,const std::string&) override {
                 throw std::runtime_error("Simulated engine failure before pump detects outage");
             }
         } engine;
-        Runtime runtime(Role::Teacher,engine);InstanceId peer{};Secret token{};randomBytes(peer);randomBytes(token);
+        Runtime runtime(Role::Teacher,engine,{},entitlement);InstanceId peer{};Secret token{};randomBytes(peer);randomBytes(token);
         runtime.peer_=peer;runtime.token_=token;
         runtime.session_.restoreReservation(peer,"Reserved teacher",token,true,now());
         runtime.reconnectNow();CHECK(runtime.display().status.starts_with("R011"));
@@ -88,13 +89,14 @@ static std::pair<Socket, Socket> socketPair() {
     return {std::move(client), std::move(server)};
 }
 int main() try {
+    TestLicenseStorage licenseStorage;
     Network network; Secret key{}; randomBytes(key);
     RuntimeRecoveryTest::unavailableAccessRetainsReservation();
     {
         auto pair=socketPair();
         auto task=std::async(std::launch::async,[&]{return std::make_unique<SecureConnection>(std::move(pair.second),true,key,"runtime-failure-test",now()+5000);});
         auto channel=std::make_shared<SecureConnection>(std::move(pair.first),false,key,"runtime-failure-test",now()+5000);
-        auto peer=task.get();RuntimeRecoveryTest::engineFailureEntersRecovery(channel);
+        auto peer=task.get();RuntimeRecoveryTest::engineFailureEntersRecovery(channel,licenseStorage.manager);
     }
     {
         const auto testNamespace=L"RoundTrip-"+std::to_wstring(GetCurrentProcessId());
@@ -166,7 +168,7 @@ int main() try {
     catalog.observe(flood,16000); CHECK(catalog.current(16000).size()==256);
     auto invalid=hint; invalid.label="bad\nlabel"; DiscoveryCatalog malformed; malformed.observe({invalid},0); CHECK(malformed.current(0).empty());
     {
-        ClassroomResources resources; std::atomic_bool cancelled=false;
+        ClassroomResources resources(licenseStorage.manager); std::atomic_bool cancelled=false;
         for(int i=0;i<4;++i) CHECK(resources.acquire(cancelled));
         auto fifth=std::async(std::launch::async,[&]{return resources.acquire(cancelled);});
         CHECK(fifth.wait_for(std::chrono::milliseconds(100))==std::future_status::timeout);

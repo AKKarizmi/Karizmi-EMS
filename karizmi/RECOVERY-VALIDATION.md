@@ -11,6 +11,44 @@ This release uses **protocol 3**. Update Teacher and Student together, including
 
 ## Policy
 
+### Firewall refresh repair — 2026-11-10
+
+The `monitor-20261110-152602` capture showed Student remaining alive while
+CSCATestSoftware's firewall functionality was active. Karizmi entered recovery,
+repeatedly added discovery/bootstrap rules, and restored a Stream rule around
+the time that application restored its firewall settings. This supports a
+temporary network conflict; it does not identify the packet-blocking mechanism
+or establish that live frames resumed. The firewall events attribute the rule
+changes to KarizmiStudent, not CSCATestSoftware.
+
+The helper now reads and reuses an unchanged rule, disables an existing rule
+before changing its scope, and adds a new object only when none exists. It
+consolidates old same-name duplicates and removes all matching duplicates on
+mode transitions/cleanup. Matching rules must belong to the current
+executable/session namespace and retain the expected executable path and
+Karizmi grouping; conflicting ownership fails rather than modifying that rule.
+Rules from relocated executables or other Windows sessions are not swept.
+
+Validation of this repair: Teacher/Student rebuild and all four ordinary CTest
+suites passed using existing dependencies. A separate elevated Windows Firewall
+integration test passed 20 repeated recovery refreshes, repair of three seeded
+duplicates, a changed bootstrap port, session/recovery transitions, repeated
+Remove, and destructor cleanup. It used only its test executable's namespace;
+local transcript: `build/firewall-integration.log` (not a published artifact).
+
+Reproduce from a configured developer environment:
+
+```powershell
+cmake --build karizmi/build/release --target karizmi_firewall_integration_tests
+# Run this executable from an Administrator terminal:
+.\karizmi\build\release\karizmi_firewall_integration_tests.exe
+```
+
+This explicit test is excluded from default builds/CTest because it requires
+administrator access and temporarily modifies its own firewall rules. Latest
+two-computer acceptance with CSCATestSoftware remains outstanding. This repair
+does not override that application's restrictions or prove compatibility.
+
 | Action | Result |
 | --- | --- |
 | Close detailed viewer | Hide it, release control, return to grid; monitoring continues |

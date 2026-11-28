@@ -1,5 +1,11 @@
 # Karizmi Teacher and Student — technical specification
 
+**Current licensing revision:** use `out-license-status`. Teacher shows clickable license status and a live remaining-time dialog; the owner GUI can issue 1-1,440 minute zero-grace test licenses (default 30). New signed envelopes use version 2; existing version-1 standard licenses remain accepted. Network protocol stays 3. See the License status and short-license revision below and [LICENSING.md](LICENSING.md). Historical “latest” package/version statements below are superseded by this paragraph.
+
+**Three-day trial revision:** latest packages are `out-three-day-trial`. An unlicensed Teacher now admits sessions during a protected 72-hour trial from first installation-state initialization, even without a publisher verification key. Afterward new exams/pairings need a signed license; the existing current-exam exception remains. The trial start persists across restarts/updates in state schema 2. Older schema-1 records migrate once using their recorded UTC watermark. Signed licenses, license envelopes, and network protocol 3 are unchanged. Paid-license grace remains seven days; no extra grace is added to the free trial. Tests use isolated temporary licensing state rather than the user's profile. See LICENSING.md for the latest validation evidence. Earlier statements below about immediate blocking without activation apply to the prior license-only build.
+
+**2026-11-11 licensing revision:** the current licensing feature is documented in [LICENSING.md](LICENSING.md), with separate `out-offline-license` packages. Teacher now supports offline Ed25519-signed, installation-bound license import, protected UTC/issuance watermarks, seven-day grace, and current-exam continuation. The owner-only issuer is not distributed with applications. Default builds deliberately contain no production verification key and cannot start monitoring. The protocol remains 3; Student authentication and consent are unchanged. The package hashes and validation baseline below describe the earlier recovery build and must not be used to identify licensing binaries. Current licensing build/test evidence is recorded in LICENSING.md.
+
 ## Current validation context
 
 An earlier version of Karizmi EMS was successfully tested by the developer using three physical laptops connected over a local area network. This is a developer-reported functional testing milestone and does not constitute comprehensive validation of the latest build.
@@ -15,7 +21,7 @@ Karizmi provides offline classroom screen viewing and optional remote keyboard/m
 
 There are no required internet services, cloud accounts, or pairing servers. Computer names and addresses are discovery hints, not proof of identity. New pairing requires Student's monitoring notice and mutual phrase confirmation. Routine Student operation uses a tray icon, without a floating monitoring indicator, routine recovery balloons, or sounds.
 
-Not implemented: organization activation/licensing, organization-only execution, permanent enrollment, emergency remote deactivation, or self-destruction. Copying an executable is not prevented by the pairing system. These are separate product requirements.
+Not implemented: cryptographic organization-only enrollment/execution, permanent device enrollment, emergency remote deactivation, or self-destruction. Offline Teacher entitlement is implemented in the licensing revision above. Copying an executable is not prevented by pairing or local licensing checks.
 
 ## 2. Platform and delivered components
 
@@ -230,4 +236,12 @@ Earlier acceptance log: `build/control-reconnect-acceptance.log`. Further eviden
 
 Before classroom release: reproduce and close the reported physical discovery/network-recovery failures; verify two independent live Students and cross-target input isolation; run physical adapter/IP-switch and packet-capture acceptance; exhaustively inject rotation/teardown failures; verify shutdown, sign-out, Fast Startup, lock/sleep and service lifecycle; and obtain independent security review.
 
-Other planned gaps include configurable ports with transactional listener/rule replacement, protected stale-rule ownership/relocation cleanup, adapter-change notifications, concurrent Student bootstrap processing, and organization licensing if required. Current code and passing local tests must not be represented as completion of those requirements.
+Other planned gaps include configurable ports with transactional listener/rule replacement, protected stale-rule ownership/relocation cleanup, adapter-change notifications, concurrent Student bootstrap processing, and cryptographic organization enrollment if required. Current code and passing local tests must not be represented as completion of those requirements.
+# License status and short-license revision
+
+The current `out-license-status` packages add a clickable Teacher license state and live remaining-time dialog. License snapshots expose typed phase and effective UTC from the existing protected clock. Signed envelope/payload version 2 includes a standard/test kind and signed grace: standard has seven days, test has zero. Existing version-1 standard licenses remain accepted; activation requests and network protocol are unchanged. Existing protected-state schema 2 stores either signed envelope without resetting installation identity or renewal watermark.
+
+The owner GUI and `issue-test` CLI issue test licenses lasting 1-1,440 whole minutes, default 30 in the GUI, starting at issuance. Exact expiry blocks new exams/pairings and approval restoration into a new exam; the existing process's admitted peers retain recovery until End exam or termination. Countdown timers are observational and do not replace runtime admission checks. Standard licenses and the three-day trial retain their existing policy. New owner tools require the updated Teacher for version-2 licenses. The classroom package embeds the public key verified against `Hamza.klic`; no private key is distributed.
+
+Automated coverage uses disposable keys, isolated state and injectable clocks, including a live dialog crossing expiry, version-1 compatibility, 1/30-minute issuance, zero-grace policy, restart and rollback. Physical 30-minute classroom observation is not implied by those tests. Final build results: `build/license-status-build.log`; regression details: `build/release/Testing/Temporary/LastTest.log`. Earlier specification sections remain historical where superseded by this revision.
+

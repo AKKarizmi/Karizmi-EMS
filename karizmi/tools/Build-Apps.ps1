@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param([string]$PlatformToolset = 'v145', [switch]$SkipCore, [switch]$SkipDependencies,
-    [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$PackageFolder = 'out')
+    [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$PackageFolder = 'out', [string]$LicensePublicKeyFile = '',
+    [switch]$SkipOwnerTools)
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
@@ -14,13 +15,21 @@ foreach ($line in $environment) { if ($line -match '^([^=]+)=(.*)$') { [Environm
 foreach ($tool in @('cmake', 'ninja', 'msbuild', 'cl', 'python', 'nmake')) {
     if (!(Get-Command $tool -ErrorAction SilentlyContinue)) { throw "Missing $tool. See BUILD-KARIZMI.md." }
 }
-if (!$SkipCore) { & (Join-Path $PSScriptRoot 'Build-Core.ps1'); if (!$?) { throw 'Shared component build failed.' } }
+if (!$SkipCore) { & (Join-Path $PSScriptRoot 'Build-Core.ps1') -LicensePublicKeyFile $LicensePublicKeyFile; if (!$?) { throw 'Shared component build failed.' } }
 Push-Location $root
 try {
     if ($SkipCore) {
-        & cmake -S karizmi -B karizmi/build/release -G Ninja -DCMAKE_BUILD_TYPE=Release -DKARIZMI_SECURITY=ON
+        $licenseKey = ''
+        if ($LicensePublicKeyFile) { $licenseKey = (Get-Content -LiteralPath $LicensePublicKeyFile -Raw).Trim(); if ($licenseKey -notmatch '^[0-9A-Fa-f]{64}$') { throw 'Expected an Ed25519 public key hex file.' } }
+        & cmake --fresh -S karizmi -B karizmi/build/release -G Ninja -DCMAKE_BUILD_TYPE=Release -DKARIZMI_SECURITY=ON "-DKARIZMI_LICENSE_PUBLIC_KEY_HEX=$licenseKey"
         if ($LASTEXITCODE) { throw 'Shared component configuration failed.' }
-        & cmake --build karizmi/build/release
+        if ($SkipOwnerTools) {
+            # Owner tools may be running while classroom packages are rebuilt.
+            # Keep all regression executables, including the issuer GUI test.
+            & cmake --build karizmi/build/release --target karizmi_app KarizmiStudentService karizmi_core_tests karizmi_security_tests karizmi_license_tests karizmi_network_tests karizmi_ui_tests karizmi_issuer_ui_tests
+        } else {
+            & cmake --build karizmi/build/release
+        }
         if ($LASTEXITCODE) { throw 'Shared component compilation failed.' }
         & ctest --test-dir karizmi/build/release --output-on-failure
         if ($LASTEXITCODE) { throw 'Shared component tests failed.' }
@@ -64,6 +73,7 @@ try {
             Copy-Item -LiteralPath $notice.FullName -Destination $target
         }
         Copy-Item -LiteralPath karizmi/SERVICE.md,karizmi/UI-VALIDATION.md,karizmi/CLASSROOM.md,karizmi/RECOVERY-VALIDATION.md -Destination $destination
+        Copy-Item -LiteralPath karizmi/LICENSING.md -Destination $destination
     }
     Write-Host "Built packages: $teacher and $student"
 } finally { Pop-Location }
