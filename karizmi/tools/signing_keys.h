@@ -11,7 +11,7 @@
 
 namespace karizmi {
 
-inline void generateSigningKeys(const std::filesystem::path& privatePath,
+inline std::string generateSigningKeys(const std::filesystem::path& privatePath,
                                 const std::filesystem::path& publicPath,
                                 std::span<const uint8_t> passphrase,
                                 std::span<const uint8_t> confirmation) {
@@ -23,6 +23,10 @@ inline void generateSigningKeys(const std::filesystem::path& privatePath,
     }
     if (!equalSecret(passphrase, confirmation))
         throw std::runtime_error("Passphrases do not match.");
+    if (privatePath.empty() || publicPath.empty() ||
+        _wcsicmp(std::filesystem::absolute(privatePath).lexically_normal().c_str(),
+                 std::filesystem::absolute(publicPath).lexically_normal().c_str())==0)
+        throw std::runtime_error("Choose separate private (.pem) and public (.hex) files.");
     if (std::filesystem::exists(privatePath) || std::filesystem::exists(publicPath))
         throw std::runtime_error("A key output already exists. Choose new output paths.");
 
@@ -40,6 +44,7 @@ inline void generateSigningKeys(const std::filesystem::path& privatePath,
     } catch (const std::exception&) {
         throw std::runtime_error("The encrypted private key was saved, but the public file could not be saved.");
     }
+    return licenseKeyFingerprint(key.raw_public_key_bits());
 }
 
 }

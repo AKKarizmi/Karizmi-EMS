@@ -33,6 +33,9 @@ InstanceId parseActivationRequest(std::span<const uint8_t> bytes);
 std::vector<uint8_t> licensePayload(const License& license);
 std::vector<uint8_t> licenseEnvelope(std::span<const uint8_t> payload,std::span<const uint8_t> signature);
 License verifyLicense(std::span<const uint8_t> envelope,std::span<const uint8_t> publicKey);
+License verifyTrustedLicense(std::span<const uint8_t> envelope,const std::vector<std::vector<uint8_t>>& publicKeys);
+std::vector<uint8_t> compiledLicenseCurrentPublicKey();
+std::string licenseKeyFingerprint(std::span<const uint8_t> publicKey);
 enum class LicensePhase { Unavailable, TrialActive, TrialExpired, Active, Grace, Expired, Future, ClockWarning };
 struct LicenseStatus {
     bool newSessions=false,configured=false,clockWarning=false;
@@ -43,12 +46,13 @@ struct LicenseStatus {
     InstanceId installation{};
     std::optional<License> license;
     std::string message;
+    std::vector<std::string> verificationKeyIds;
 };
 std::string licenseStatusLabel(const LicenseStatus& status);
 std::string licenseRemaining(const LicenseStatus& status);
 class LicenseManager {
 public:
-    explicit LicenseManager(std::filesystem::path directory={},std::vector<uint8_t> publicKey={},LicenseClock clock={});
+    explicit LicenseManager(std::filesystem::path directory={},std::vector<uint8_t> publicKey={},LicenseClock clock={},std::vector<uint8_t> previousPublicKey={});
     LicenseStatus status();
     void exportRequest(const std::filesystem::path& destination);
     void importFile(const std::filesystem::path& source);
@@ -62,7 +66,8 @@ private:
     void persist();
     std::mutex mutex_;
     std::filesystem::path directory_;
-    std::vector<uint8_t> publicKey_,envelope_;
+    std::vector<std::vector<uint8_t>> publicKeys_;
+    std::vector<uint8_t> envelope_;
     LicenseClock clock_;
     InstanceId installation_{};
     std::optional<License> license_;
@@ -70,6 +75,6 @@ private:
     LicenseTime trialStarted_=0;
     Tick baseMono_=0;
     std::set<InstanceId> admitted_;
-    std::string error_;
+    std::string error_, storedLicenseError_;
 };
 }

@@ -26,7 +26,7 @@ std::optional<uint32_t> parseAddress(const std::string& text) noexcept {
             if (++digits > 3) return {};
             value = value * 10 + unsigned(text[offset++] - '0');
         }
-        if (!digits || value > 255) return {};
+        if (!digits || value > 255 || (digits>1 && text[offset-digits]=='0')) return {};
         result = (result << 8) | value;
         if (part < 3 && (offset >= text.size() || text[offset++] != '.')) return {};
     }
@@ -110,6 +110,15 @@ bool Session::authenticates(const InstanceId& peer, const Secret& token, Tick no
     return equalSecret(token_, token) || (rotationPending_ && equalSecret(pending_, token)) ||
            (previousValid_ && now < previousDeadline_ && equalSecret(previous_, token));
 }
+// The peer has proved possession of the last proposed key and has moved
+// to a new proposal. Remain interrupted until the screen exchange commits.
+bool Session::advanceRecoveryBase(const InstanceId& peer, const Secret& current, const Secret& confirmed) {
+    std::lock_guard lock(mutex_);
+    if (value_.state!=State::Recovering || peer!=peer_ || rotationPending_ ||
+        !equalSecret(current, token_)) return false;
+    token_ = confirmed;
+    return true;
+}
 bool Session::prepareRotation(const InstanceId& peer, const Secret& oldToken, const Secret& replacement, Tick now) {
     std::lock_guard lock(mutex_);
     if (value_.state != State::Recovering || now >= value_.deadline || peer != peer_ ||
@@ -122,9 +131,10 @@ bool Session::prepareRotation(const InstanceId& peer, const Secret& oldToken, co
 bool Session::finishRotation(const Secret& replacement, Tick now) {
     std::lock_guard lock(mutex_);
     if (value_.state != State::Recovering || now >= value_.deadline || !rotationPending_ || !equalSecret(pending_, replacement)) return false;
-    previous_ = token_; previousValid_ = true; previousDeadline_ = value_.deadline;
+    previous_ = token_; previousValid_ = true; previousDeadline_ = now + ConfirmationLifetime;
     token_ = pending_; erase(pending_); rotationPending_ = false;
     value_.state = State::Connected; value_.control = false; value_.attemptRunning = false;
+    value_.lastFrame=0;
     value_.deadline = 0; ++value_.generation; return true;
 }
 void Session::acknowledgeRotation() {
@@ -144,7 +154,7 @@ void Session::endLocked() {
     erase(std::span(reinterpret_cast<uint8_t*>(code_.data()), code_.size())); code_.clear(); codeDeadline_ = 0;
     localConfirmed_ = remoteConfirmed_ = rotationPending_ = previousValid_ = false;
     value_.state = State::Ended; value_.control = value_.controlAvailable = value_.attemptRunning = false;
-    value_.peer.clear(); value_.deadline = value_.nextAttempt = 0; ++value_.generation;
+    value_.peer.clear(); value_.lastFrame = 0; value_.deadline = value_.nextAttempt = 0; ++value_.generation;
 }
 void Session::disconnect() { std::lock_guard lock(mutex_); endLocked(); }
 Snapshot Session::snapshot() const { std::lock_guard lock(mutex_); return value_; }

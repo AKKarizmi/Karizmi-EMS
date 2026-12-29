@@ -41,10 +41,16 @@ int main(){
                     EnumChildWindows(hwnd,[](HWND child,LPARAM context)->BOOL{
                         if(!IsWindowVisible(child))return TRUE;
                         RECT rectangle{},client{};auto parent=GetParent(child);GetClientRect(parent,&client);GetWindowRect(child,&rectangle);MapWindowPoints(nullptr,parent,reinterpret_cast<POINT*>(&rectangle),2);
-                        if(rectangle.left<0 || rectangle.top<0 || rectangle.right>client.right || rectangle.bottom>client.bottom || rectangle.right<=rectangle.left || rectangle.bottom<=rectangle.top)*reinterpret_cast<bool*>(context)=false;
+                        SCROLLINFO x{sizeof(x),SIF_ALL},y{sizeof(y),SIF_ALL};GetScrollInfo(parent,SB_HORZ,&x);GetScrollInfo(parent,SB_VERT,&y);
+                        OffsetRect(&rectangle,x.nPos,y.nPos);client.right=std::max<LONG>(client.right,x.nMax+1);client.bottom=std::max<LONG>(client.bottom,y.nMax+1);
+                        if(rectangle.left<0 || rectangle.top<0 || rectangle.right>client.right || rectangle.bottom>client.bottom || rectangle.right<=rectangle.left || rectangle.bottom<=rectangle.top){std::cerr<<"Issuer control "<<GetDlgCtrlID(child)<<" bounds "<<rectangle.left<<","<<rectangle.top<<","<<rectangle.right<<","<<rectangle.bottom<<" client "<<client.right<<","<<client.bottom<<"\n";*reinterpret_cast<bool*>(context)=false;}
                         return TRUE;
                     },reinterpret_cast<LPARAM>(&valid));
                     if(!valid)throw std::runtime_error("Issuer control outside the client area at tested DPI");
+                    SendMessageW(hwnd,WM_HSCROLL,SB_RIGHT,0);SendMessageW(hwnd,WM_VSCROLL,SB_BOTTOM,0);
+                    RECT action{},area{};GetWindowRect(GetDlgItem(hwnd,301),&action);MapWindowPoints(nullptr,hwnd,reinterpret_cast<POINT*>(&action),2);GetClientRect(hwnd,&area);
+                    if(action.left<0 || action.top<0 || action.right>area.right || action.bottom>area.bottom)throw std::runtime_error("Cannot scroll to issuer Close button");
+                    SendMessageW(hwnd,WM_HSCROLL,SB_LEFT,0);SendMessageW(hwnd,WM_VSCROLL,SB_TOP,0);
                 }
             }
             auto wait=[&](const wchar_t* expected){auto deadline=GetTickCount64()+30000;wchar_t text[4096]{};
@@ -52,10 +58,21 @@ int main(){
                 throw std::runtime_error("Expected issuer result was not displayed");};
             click(10);put(100,privateKey.wstring());put(101,publicKey.wstring());put(102,L"Disposable-test-passphrase-42");put(103,L"Disposable-test-passphrase-42");click(300);wait(L"Keys created.");
             if(!std::filesystem::exists(privateKey) || !std::filesystem::exists(publicKey))throw std::runtime_error("GUI key generation failed");
+            wait(L"Build Teacher and issuer together");
             click(11);put(111,request.wstring());put(112,L"GUI Test School");put(113,L"2026-01-01");put(114,L"2030-06-30");put(115,output.wstring());put(116,L"Wrong-test-passphrase-42");click(300);wait(L"Failed:");
             if(std::filesystem::exists(output))throw std::runtime_error("Wrong passphrase created a license");
             put(116,L"Disposable-test-passphrase-42");click(300);wait(L"License saved:");
             auto bytes=karizmi::readLicenseFile(publicKey,64);auto pub=Botan::hex_decode(std::string(bytes.begin(),bytes.end()));
+            put(116,L"Disposable-test-passphrase-42");click(302);wait(L"Signing key verified.");
+            std::string passText="Disposable-test-passphrase-42";std::span<const uint8_t> pass(reinterpret_cast<const uint8_t*>(passText.data()),passText.size());
+            auto wrongKey=pub;wrongKey[0]^=1;
+            bool mismatch=false;try{karizmi::issueLicense(privateKey,request,"Mismatch test","",shortFile,pass,"",5,wrongKey);}catch(const std::exception& e){mismatch=std::string(e.what()).find("Signing key mismatch")!=std::string::npos;}
+            if(!mismatch || std::filesystem::exists(shortFile))throw std::runtime_error("Mismatched issuer build wrote a license");
+            bool samePath=false;
+            try{karizmi::generateSigningKeys(shortFile,shortFile,pass,pass);}catch(const std::exception&){samePath=true;}
+            if(!samePath || std::filesystem::exists(shortFile))throw std::runtime_error("Identical key paths wrote a file");
+            auto matching=karizmi::issueLicense(privateKey,request,"Matching test","",shortFile,pass,"",5,pub);
+            if(karizmi::verifyLicense(karizmi::readLicenseFile(shortFile),pub).id!=matching.id)throw std::runtime_error("Matching signing key failed");std::filesystem::remove(shortFile);
             auto license=karizmi::verifyLicense(karizmi::readLicenseFile(output),pub);
             if(license.installation!=id || license.organization!="GUI Test School" || license.expires!=karizmi::parseLicenseDate("2030-07-01"))throw std::runtime_error("GUI license payload mismatch");
             put(114,L"2031-06-30");put(115,renewal.wstring());put(116,L"Disposable-test-passphrase-42");click(300);wait(L"License saved:");
@@ -74,7 +91,7 @@ int main(){
             SendMessageW(hwnd,WM_CLOSE,0,0);
         }catch(const std::exception& e){failure=e.what();if(hwnd)PostMessageW(hwnd,WM_CLOSE,0,0);}
     });
-    int result=runKeygenGui();driver.join();
+    int result=runKeygenGui(std::vector<uint8_t>{});driver.join();
     for(auto path:{privateKey,publicKey,request,output,renewal,shortFile})std::filesystem::remove(path);
     std::filesystem::remove(folder);
     if(!failure.empty()){std::cerr<<failure<<"\n";return 1;}

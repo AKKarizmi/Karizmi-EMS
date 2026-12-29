@@ -4,6 +4,7 @@
 #include "licensing.h"
 #include <functional>
 namespace karizmi {
+std::vector<Candidate> recoveryEndpoints(const std::vector<Candidate>& hints,const Candidate& saved);
 class DiscoveryCatalog {
 public:
     void observe(const std::vector<Candidate>& found,Tick time);

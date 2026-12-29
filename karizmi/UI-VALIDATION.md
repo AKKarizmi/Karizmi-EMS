@@ -1,6 +1,8 @@
+> **Historical record.** This page describes an earlier revision. See [the current specification](TECHNICAL-SPECIFICATION.md) and [test matrix](TESTING.md) for the present preview.
+
 # Shared UI repair — 2026-11-05
 
-## Current validation context
+## Validation context at the time
 
 An earlier version of Karizmi EMS was successfully tested by the developer using three physical laptops connected over a local area network. This is a developer-reported functional testing milestone and does not constitute comprehensive validation of the latest build.
 

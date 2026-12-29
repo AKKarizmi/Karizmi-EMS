@@ -89,9 +89,12 @@ public:
         });
     }
     void detach() override {
-        ++generation_;const SOCKET detached=marker_.exchange(INVALID_SOCKET);
+        ++generation_;
         if (!teacher) controlAllowed = false;
-        std::lock_guard lock(mutex_); commands_.push_back([this,detached] {
+        std::lock_guard lock(mutex_); commands_.push_back([this] {
+            // Resolve the marker on the same thread, in FIFO order with attach.
+            // A concurrent attach may still be registering its descriptor.
+            const SOCKET detached=marker_.exchange(INVALID_SOCKET);
             if(detached==INVALID_SOCKET)return;
             if (callbacks_.detach) callbacks_.detach(callbacks_.context,detached);
             // The legacy engine owns and closes its marker descriptor.
@@ -102,7 +105,7 @@ public:
         if (!teacher) { std::lock_guard guard(inputMutex); controlAllowed = enabled; }
         const auto generation=generation_.load();
         std::lock_guard lock(mutex_); commands_.push_back([this, enabled,generation] {
-            if(generation!=generation_)return;
+            if(generation!=generation_ || marker_==INVALID_SOCKET)return;
             bool permitted=enabled;
             if (teacher) { std::lock_guard guard(registryMutex); permitted=enabled && controlOwner==owner; if (permitted) peerControl.insert(marker_); else peerControl.erase(marker_); }
             if (callbacks_.control) callbacks_.control(callbacks_.context, marker_, permitted);
@@ -263,7 +266,7 @@ struct App {
         }
         if (role == Role::Student) {
             text(Code,wide(state.code));
-            auto seconds = state.expires > now() ? (state.expires - now() + 999) / 1000 : 0;
+            auto seconds = (remainingTime(state.expires,now())+999)/1000;
             text(Expiration,state.code.empty() ? L"Pairing reserved" : (L"Expires in " + std::to_wstring(seconds) + L" seconds"));
         }
         std::wstring statusText = wide(state.status);
@@ -289,7 +292,10 @@ struct App {
         lastState = state.session.state;
         if (role == Role::Student) {
             const auto tooltip = L"Karizmi Student — " + trayStatus();
-            wcsncpy_s(tray.szTip,tooltip.c_str(),_TRUNCATE); Shell_NotifyIconW(NIM_MODIFY,&tray);
+            if(tooltip!=tray.szTip || !GetPropW(window,L"KarizmiTrayRegistered")) {
+                wcsncpy_s(tray.szTip,tooltip.c_str(),_TRUNCATE);
+                if (!Shell_NotifyIconW(NIM_MODIFY,&tray)) restoreTray();
+            }
         }
     }
     void command(int id) {
@@ -314,7 +320,7 @@ struct App {
             case Advanced: {
                 std::wstring diagnostic=L"Karizmi uses the local IPv4 LAN/WLAN.\n\nDiscovery: UDP 45900\nPairing/recovery: TCP 45901\nEncrypted screen/control: TCP 45902\n\nSet up firewall access on both PCs. Wi-Fi client isolation and managed policy may prevent access.\n\nBuilt on UltraVNC (GPL-3.0-or-later) and Botan (BSD-2-Clause). See packaged licenses.";
                 diagnostic+=L"\n\nRecent recovery stages (credentials excluded):\n";
-                for(const auto& event:app.display().recoveryTrace)diagnostic+=wide(event)+L"\n";
+                for(const auto& event:app.display(true).recoveryTrace)diagnostic+=wide(event)+L"\n";
                 MessageBoxW(window,diagnostic.c_str(),L"Karizmi - Advanced / About",MB_OK);break;
             }
             }
@@ -344,7 +350,10 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         limits->ptMinTrackSize = {bounds.right-bounds.left,bounds.bottom-bounds.top}; return 0;
     }
     case WM_TIMER: app->tick(); return 0;
-    case WM_CLOSE: ShowWindow(window,SW_HIDE); return 0;
+    case WM_CLOSE:
+        if(app->sessionWindow || GetPropW(window,L"KarizmiTrayRegistered") || app->restoreTray())
+            ShowWindow(window,SW_HIDE);
+        return 0;
     case WM_QUERYENDSESSION: app->app.disconnect(); return TRUE;
     case WM_ENDSESSION: if (w) { app->quitting = true; DestroyWindow(window); } return 0;
     case WM_DESTROY:

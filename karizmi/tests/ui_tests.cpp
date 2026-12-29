@@ -103,6 +103,8 @@ int main() try {
     INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_STANDARD_CLASSES}; InitCommonControlsEx(&controls);
     HINSTANCE instance = GetModuleHandleW(nullptr);
     WNDCLASSW definition{}; definition.hInstance = instance; definition.lpfnWndProc = windowProc;
+    definition.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(49001));
+    require(definition.hIcon!=nullptr,"Missing Karizmi app icon");
     definition.lpszClassName = L"KarizmiLayoutTest"; definition.hCursor = LoadCursor(nullptr,IDC_ARROW);
     require(RegisterClassW(&definition) != 0,"Cannot register test window");
     std::filesystem::create_directories("ui-screenshots");
@@ -116,6 +118,10 @@ int main() try {
             for (bool confirming : {false,true}) {
                 application.confirming = confirming;
                 application.text(Code,L"00001234");
+                if(role==Role::Student) {
+                    application.text(Expiration,L"Expires in 300 seconds");
+                    application.text(Identity,L"Teacher: not paired");
+                }
                 application.text(Phrase,L"Compare on both screens:\r\namber birch cedar dawn elm fern");
                 for (int width : {MinimumWidth,DefaultWidth,720}) {
                     RECT rectangle{0,0,MulDiv(width,dpi,96),MulDiv(application.minimumHeight(),dpi,96)};
@@ -140,7 +146,7 @@ int main() try {
     {
         ClassroomWindow classroom{instance,{},96,{}, {},false,testResources};
         classroom.restoreSavedApprovals=false;
-        HWND window=CreateWindowExW(0,definition.lpszClassName,L"Karizmi Classroom layout",MainStyle,0,0,1000,800,nullptr,nullptr,instance,&classroom);
+        HWND window=CreateWindowExW(0,definition.lpszClassName,L"Karizmi Teacher — Classroom",MainStyle,0,0,1000,800,nullptr,nullptr,instance,&classroom);
         KillTimer(window,1); ShowWindow(window,SW_SHOWNOACTIVATE);
         struct FocusMap { HWND a{},b{}; } mapping;
         mapping.a=CreateWindowW(L"STATIC",L"Mock viewer A",WS_OVERLAPPED,0,0,200,100,nullptr,nullptr,instance,nullptr);

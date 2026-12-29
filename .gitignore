@@ -192,7 +192,6 @@ ui_*.h
 *.qmlc
 *.jsc
 Makefile*
-*build-*
 *.qm
 *.prl
 
@@ -223,3 +222,37 @@ ultravnc_service/src/.opencppcov/
 vncviewer/vcpkg_installed/
 winvnc/winvnc/vcpkg_installed/
 rdr/vcpkg_installed/
+
+# Generated and private material. Keep Build-*.ps1 and BUILD-*.md visible.
+.ninja_deps
+.ninja_log
+.vscode/
+.idea/
+CMakeCache.txt
+CMakeFiles/
+build.ninja
+*.dmp
+*.mdmp
+*.etl
+*.evtx
+*.pcap*
+*.pem
+*.key
+*.p12
+*.pfx
+*.kreq
+*.klic
+*.hex
+*.vnc
+*.tmp
+.env
+.env.*
+__pycache__/
+/ui-screenshots/
+/dist/
+/artifacts/
+*.zip
+*.rar
+*.7z
+/karizmi/owner-*/
+/karizmi/publisher-*/

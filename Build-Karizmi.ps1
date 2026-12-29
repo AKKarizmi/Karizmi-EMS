@@ -1,5 +1,6 @@
 # Run in x64 Developer PowerShell for Visual Studio.
 $ErrorActionPreference = 'Stop'
+Write-Warning 'Legacy UltraVNC workflow. Build Karizmi EMS with karizmi/tools/Build-Apps.ps1 instead.'
 Push-Location $PSScriptRoot
 try {
     foreach ($tool in @('msbuild', 'cl', 'git', 'nasm', 'vcpkg')) {

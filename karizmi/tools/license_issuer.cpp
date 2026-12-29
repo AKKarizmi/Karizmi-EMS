@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "signing_keys.h"
 #include "license_issue.h"
+#include "issuer_gui.h"
 #include <botan/ed25519.h>
 #include <botan/auto_rng.h>
 #include <botan/pubkey.h>
@@ -10,7 +11,6 @@
 #include <conio.h>
 #include <iostream>
 using namespace karizmi;
-int runKeygenGui();
 namespace {
 Botan::secure_vector<uint8_t> password(const char* prompt){
     DWORD mode{};if(!GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE),&mode))throw std::runtime_error("Use an interactive console; passwords are not accepted as arguments or redirected input");
@@ -25,8 +25,12 @@ int wmain(int argc,wchar_t** argv)try {
     if(argc==4 && std::wstring(argv[1])==L"keygen"){
         auto pass = password("New signing-key passphrase: ");
         auto confirm = password("Confirm passphrase: ");
-        generateSigningKeys(argv[2], argv[3], pass, confirm);
-        std::cout<<"Encrypted private key and public verification hex created. Keep the private key offline; distribute only the public key in builds.\n";return 0;
+        auto id=generateSigningKeys(argv[2], argv[3], pass, confirm);
+        std::cout<<"Created key ID "<<id<<". Keep the encrypted private file offline. Build both Teacher and issuer with the new public .hex before using it. Existing builds keep their keys.\n";return 0;
+    }
+    if(argc==3 && std::wstring(argv[1])==L"check-key"){
+        auto pass=password("Signing-key passphrase: ");auto key=checkedSigningKey(argv[2],pass,compiledLicenseCurrentPublicKey());
+        std::cout<<"Signing key ID: "<<licenseKeyFingerprint(key->raw_public_key_bits())<<". Check succeeded; no license written.\n";return 0;
     }
     if((argc==7 || argc==8) && std::wstring(argv[1])==L"issue"){
         auto pass=password("Signing-key passphrase: ");
@@ -40,6 +44,7 @@ int wmain(int argc,wchar_t** argv)try {
     }
     std::cerr<<"Offline issuer (owner only; never ship with Teacher/Student)\n"
         "  KarizmiLicenseIssuer keygen private.pem public.hex\n"
+        "  KarizmiLicenseIssuer check-key private.pem\n"
         "  KarizmiLicenseIssuer issue private.pem activation.kreq \"Organization\" YYYY-MM-DD output.klic [start-YYYY-MM-DD]\n"
         "  KarizmiLicenseIssuer issue-test private.pem activation.kreq \"Organization\" minutes output.klic\n"
         "Expiry argument is the last licensed UTC calendar day. Payment is verified manually by the issuer.\n";return 2;

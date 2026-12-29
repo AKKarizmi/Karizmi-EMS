@@ -9,136 +9,136 @@
 //
 -->
 
+<img src="branding/karizmi.png" alt="Karizmi" width="76">
 
-<p align="center">
-  <h2 align="center">UltraVNC</h2>
-  <p align="center">Remote Access Tools</p>
-</p>
-<p align="center">
-  <a href="https://uvnc.com/">
-    <img src="https://uvnc.com/images/Viewer1230.png" alt="UltraVNC Viewer" width="250">
-  </a>
-  <br><br>
-  <a href="https://github.com/orgs/ultravnc/followers" target="_blank" rel="noopener"><img src="https://img.shields.io/github/followers/ultravnc?color=%23066da5&label=followers&logo=github&logoColor=%23fff&style=flat-square" alt="UltraVNC GitHub Followers"></a>
-  <a href="https://github.com/ultravnc/UltraVNC/stargazers" target="_blank" rel="noopener"><img src="https://img.shields.io/github/stars/ultravnc/UltraVNC?color=%23066da5&label=stars&logo=github&logoColor=%23fff&style=flat-square" alt="UltraVNC GitHub Stars"></a>
-  <a href="https://github.com/ultravnc/UltraVNC/watchers" target="_blank" rel="noopener"><img src="https://img.shields.io/github/watchers/ultravnc/UltraVNC?color=%23066da5&label=watchers&logo=github&logoColor=%23fff&style=flat-square" alt="UltraVNC GitHub Watchers"></a>
-  <a href="https://github.com/ultravnc/UltraVNC/network" target="_blank" rel="noopener"><img src="https://img.shields.io/github/forks/ultravnc/UltraVNC?color=%23066da5&label=forks&logo=github&logoColor=%23fff&style=flat-square" alt="UltraVNC GitHub Forks"></a>
-  <a href="https://github.com/ultravnc/UltraVNC/graphs/contributors" target="_blank" rel="noopener"><img src="https://img.shields.io/github/contributors/ultravnc/UltraVNC?color=%23066da5&label=contributors&logo=github&logoColor=%23fff&style=flat-square" alt="UltraVNC GitHub Contributors"></a>
-  <a href="https://github.com/ultravnc/UltraVNC/tags" target="_blank" rel="noopener"><img src="https://img.shields.io/github/v/tag/ultravnc/UltraVNC?color=%23066da5&label=tag&logo=github&logoColor=%23fff&style=flat-square" alt="UltraVNC GitHub Tags"></a>
-  <a href="https://github.com/ultravnc/UltraVNC/blob/main/LICENSE" target="_blank" rel="noopener"><img src="https://img.shields.io/github/license/ultravnc/UltraVNC?color=%23066da5&label=license&logo=github&logoColor=%23fff&style=flat-square" alt="UltraVNC GitHub License"></a>
-  <a href="https://github.com/ultravnc/UltraVNC" target="_blank" rel="noopener"><img src="https://img.shields.io/github/last-commit/ultravnc/UltraVNC/main?color=%23066da5&label=last%20commit&logo=github&logoColor=%23fff&style=flat-square" alt="UltraVNC GitHub Last Commit"></a>
-</p>
+# Karizmi Exam Monitoring System
 
-<a href="https://uvnc.com/">UltraVNC</a> is a powerful, easy to use and free - remote pc access softwares - that can display the screen of another computer (via internet or network) on your own screen. The program allows you to use your mouse and keyboard to control the other PC remotely. It means that you can work on a remote computer, as if you were sitting in front of it, right from your current location.
+**Supervise a Windows classroom on the local network, with student confirmation and no cloud dependency.**
 
-VNC, the Remote Frame Buffer protocol (RFB) allows a desktop to be viewed and controlled remotely over the Internet. A VNC Server must be run on the computer sharing the desktop, a VNC client must be run on the computer that will access the shared desktop.
+[![Windows x64](https://github.com/AKKarizmi/Karizmi-EMS/actions/workflows/windows.yml/badge.svg)](https://github.com/AKKarizmi/Karizmi-EMS/actions/workflows/windows.yml)
+![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-55336f)
+[![License](https://img.shields.io/badge/License-GPLv3-55336f)](LICENSE)
+[![Downloads](https://img.shields.io/badge/GitHub-Releases-37323e)](https://github.com/AKKarizmi/Karizmi-EMS/releases/latest)
 
----
+[Classroom guide](karizmi/CLASSROOM.md) · [Build](BUILD-KARIZMI.md) · [Test evidence](karizmi/TESTING.md) · [Security](SECURITY.md) · [Release plan](karizmi/RELEASE-PLAN.md)
 
-### Supported operating systems
-- 🔗 Windows 7, 8, 8.1, 10, 11, Server 2008 R2, Server 2012, Server 2012 R2, Server 2016, Server 2019, Server 2022, Server 2025: current version: https://uvnc.com/downloads/ultravnc.html
-- 🔗 Windows XP, Windows Server 2003, Vista, Server 2003 R2, Server 2008: latest version: https://uvnc.com/downloads/ultravnc/129-download-ultravnc-1231.html
-- 🔗 Windows 2000: latest version: https://uvnc.eu/download/1215/Ultravnc_w2k_1215.zip
-- 🔗 Windows 95**, 98**, Me**, NT4**: latest version: https://uvnc.eu/download/102/
+## Overview
 
-Its embedded JavaViewer allows you to connect (and make File transfers) from a simple Web Browser on any system supporting Java (Linux, Mac OS, ...) to an UltraVNC Server.
-PcHelpWare and uvnc2me require XP or later.
+Karizmi EMS pairs a Teacher dashboard with Student applications on an IPv4 Ethernet or Wi-Fi network. A teacher can check the classroom at a glance, open one student's live view and request keyboard and mouse control when authorized. Internet access, cloud accounts and a pairing server are unnecessary at runtime.
 
-<p align="center">
-  <a href="https://en.wikipedia.org/wiki/C_(programming_language)" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/C-00599C?style=for-the-badge&logo=c&logoColor=white" alt="C"></a>
-  <a href="https://en.wikipedia.org/wiki/C%2B%2B" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/C%2B%2B-00599C?style=for-the-badge&logo=c%2B%2B&logoColor=white" alt="C++"></a>
-  <a href="https://www.java.com/" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/java-%23ED8B00.svg?style=for-the-badge&logo=openjdk&logoColor=white" alt="Java"></a>
-</p>
+The Windows capture and viewer engines come from **[UltraVNC](https://github.com/ultravnc/UltraVNC)**. Karizmi adds native classroom workflows, discovery, authenticated transport, session recovery, offline Teacher activation, firewall coordination and an optional console startup service.
 
-<p align="center">UltraVNC Viewer works with all VNC Servers<br><br>
-  <a href="https://www.microsoft.com/windows/" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Microsoft Windows"></a>
-  <a href="https://www.linux.org/" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Linux"></a>
-  <a href="https://www.apple.com/macos/" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/mac%20os-000000?style=for-the-badge&logo=macos&logoColor=F0F0F0" alt="Apple MacOS"></a>
-</p>
+**Development preview.** The local test results apply to the reviewed working tree. [Published downloads](https://github.com/AKKarizmi/Karizmi-EMS/releases) may contain older code. Plan a supervised pilot before an exam.
 
-<p align="center">UltraVNC Server works on Microsoft Windows OS<br><br>
-  <a href="https://www.microsoft.com/windows/" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Microsoft Windows"></a>
-</p>
+## What the applications do
 
----
+| Area | Behavior |
+| --- | --- |
+| Classroom | Up to ten student tiles with frame age, detailed and full-screen viewing, and one active control target |
+| Network | Automatic IPv4 discovery every five seconds and manual scan. Advertised names remain unverified. |
+| Security and privacy | Eight-digit pairing code, confirmation phrase on both PCs, encrypted screen transport and View Only on connection |
+| Sessions | Separate recovery per peer. Stale images are marked during an outage. Disconnect and End exam revoke approvals. |
+| Teacher licensing | Three-day trial, signed offline renewal, grace and remaining-time display |
+| Student | Initial monitoring notice and confirmation. Tray status, Disconnect, Open and Exit remain available. |
+| Administration | UAC-approved, scoped firewall rules and optional Student service for console sign-in |
 
-### Compatibility
-All VNC flavors follow the RFB protocol. This common start point means that most of the VNC flavours available today "usually" talk nicely together, allowing for easy cross platform desktop sharing to occur.
-PcHelpWare and uvnc2me are not RFB compatible.
+## Screenshots
 
----
+These captures show the native Win32 layout tests at 96 DPI with sample data. The Teacher grid is empty and the Student code is a test fixture. No classroom images or live credentials are included.
 
-### Remote PC Access Software
-If you provide computer support, you can quickly access your customer's computers from anywhere in the world and resolve helpdesk issues remotely! With addons like Single Click (SC) your customers don't even have to pre-install software or execute complex procedures to get remote helpdesk support.
+| Teacher classroom | Student window |
+| --- | --- |
+| [![Teacher dashboard with ten available tiles](docs/screenshots/teacher.png)](docs/screenshots/teacher.png) | [![Student pairing and monitoring notice](docs/screenshots/student.png)](docs/screenshots/student.png) |
 
----
+[Capture procedure](docs/screenshots/README.md)
 
-### Who Should Use UltraVNC
-Anyone who needs to support local or remote Windows users will find UltraVNC Products are must-have tools UltraVNC Products have been specifically designed to answer the needs of:
-- 📌 Help Desk (Internal/External)
-- 📌 IT departments
-- 📌 Remote Computer Support companies
-- 📌 Remote Computer Access
-- 📌 Remote demonstration
-- 📌 eLearning, classroom control
-- 📌 Individuals that want to help their relatives and friends, or access their home PC from work or cybercafes
+## Download and installation
 
----
+1. Review the [latest release](https://github.com/AKKarizmi/Karizmi-EMS/releases/latest), its source revision and known limitations. The historical [Final-Release](https://github.com/AKKarizmi/Karizmi-EMS/releases/tag/Final-Release) predates these changes. Use matching versions on both sides.
+2. Verify package digests against trusted release information. Extract the entire Teacher and Student folders on their respective PCs. Keep `vnchooks.dll` next to `KarizmiStudent.exe`.
+3. Use ordinary user accounts. With IT approval, choose **Set up exam connection** on each PC for that run. Keep Windows security controls enabled. The [optional service](karizmi/SERVICE.md) starts Student in the signed-in console session.
 
-### About Us
-We are a small team of highly motivated and cool people :-)
-Our goal is to make the more powerful, user-friendly and no-brainer free Remote Control software available.
+## Getting started
 
-<a href="https://uvnc.com/">UltraVNC</a> is Free and distributed under the terms of the <a href="https://github.com/ultravnc/UltraVNC/blob/main/LICENSE">GNU General Public License</a>.
+1. Open **Student** and read the monitoring notice. If authorized, accept it and open Student from the tray.
+2. Open **Teacher**, check the license or trial and complete the approved setup on both PCs.
+3. Use **Scan now** and select the intended device on the local network.
+4. Enter the eight-digit code. Both users compare the entire phrase on their own screens and confirm only if it matches.
+5. Verify **View only** and a fresh frame. Double-click a tile for detail. A stale frame means monitoring is unavailable.
+6. When authorized, use **Ctrl+Shift+F12** in the focused viewer to request or release control. Wait for Student acknowledgement.
+7. Choose **Disconnect** for one device or **End exam** for the whole class. Check both PCs if a device went offline. Closing a window leaves the session running.
 
-The UltraVNC project is born in 2002, the first UltraVNC version has been released 2002-12-05, following the merger of two projects:
-- Vdacc-VNC started by Rudi De Vos in 1999
-- eSVNC started by Sam in 2002
+## Architecture
 
-The UltraVNC team is made up of two people:
-- Rudi De Vos
-- Ludovic Bocquet
+```mermaid
+flowchart LR
+  subgraph T["Teacher PC"]
+    UI[Classroom grid] --> Sessions[Per-student sessions]
+    License[Offline license manager] -->|exam admission| Sessions
+    Sessions --> Viewer[UltraVNC viewer]
+    Viewer <-->|RFB| TNet[Karizmi network layer]
+    Sessions --> TNet
+    TNet --> TH[Approved firewall helper]
+  end
+  subgraph S["Student PC · repeated for each seat"]
+    Service[Optional Windows service] -->|console sign-in| Agent[Student notice and tray]
+    Agent --> State[Consent and session state]
+    State --> SNet[Karizmi network layer]
+    SNet <-->|RFB| Capture[UltraVNC capture and input]
+    State -->|control permission| Capture
+    SNet --> SH[Approved firewall helper]
+  end
+  TNet <-->|UDP 45900 discovery| SNet
+  TNet <-->|TCP 45901 pairing or recovery| SNet
+  TNet <-->|TCP 45902 authenticated TLS 1.3| SNet
+  Sessions --> Pair[SRP-6a and mutual confirmation]
+  Pair --> TNet
+```
 
-Contact:
-- 📫 uvnc@skynet.be
-- 💬 For technical questions, use the <a href="https://forum.uvnc.com/">FORUM</a> or <a href="https://github.com/ultravnc/UltraVNC/issues">GitHub</a> first.
+The engines exchange RFB directly through authenticated streams. A discovery reply grants no access. Each Student accepts one Teacher reservation. Recovery requires the approved peer's credential. [Technical specification](karizmi/TECHNICAL-SPECIFICATION.md)
 
----
+**Technology stack** includes C and C++20, Win32, UltraVNC, RFB, Botan, SRP-6a, TLS 1.3, Ed25519 and Windows DPAPI. Development uses Visual Studio, MSBuild, CMake, Ninja, vcpkg, Python, PowerShell and GitHub Actions.
 
-### Our links
-- 🚩 [Website](https://uvnc.com/)
-- 🚩 [Forum](https://forum.uvnc.com/)
-- 🚩 [GitHub](https://github.com/ultravnc)
-- 🚩 [GitHub Issues](https://github.com/ultravnc/UltraVNC/issues)
-- 🚩 [GitHub Pull requests](https://github.com/ultravnc/UltraVNC/pulls)
-- 🚩 [Mastodon/Fediverse](https://mastodon.social/@ultravnc)
-- 🚩 [Bluesky/AT Protocol](https://bsky.app/profile/ultravnc.bsky.social)
-- 🚩 [Facebook](https://www.facebook.com/ultravnc1)
-- 🚩 [X/Twitter](https://x.com/ultravnc1)
-- 🚩 [Reddit](https://www.reddit.com/r/ultravnc)
-- 🚩 [OpenHub](https://openhub.net/p/ultravnc)
+## Licensing and renewal
 
----
+Teacher offers 72 hours from first use. Export an activation request to the publisher and import the signed institutional license for that installation. Standard licenses include seven days of grace. Short test licenses run for 1–1,440 minutes from issuance without grace. A running exam may finish with its admitted peers after expiry. New admissions and new exams require a usable entitlement. Student has no activation step.
 
-### Compile and build in Visual Studio
-- 🛠️ Visual Studio: 2017 | 2019 | 2022
-- 🛠️ Netwide Assembler (NASM): https://nasm.us/
-- ⚙️ vncviewer.sln to build UltraVNC Viewer
-- ⚙️ winvnc.sln to build UltraVNC Server
+Review the [activation and rotation guide](karizmi/LICENSING.md) before changing keys. Activation policy leaves recipients' open-source rights intact.
 
----
+## Building from source
 
-<div align="center">
-  Copyright ©️ 2002-2025 <a href="https://uvnc.com/">UltraVNC</a> Team Members. All Rights Reserved.
-</div>
+Use a fresh Windows x64 checkout with Desktop development with C++, Windows SDK, CMake 3.24+, Ninja, Git, vcpkg and Python 3.12+. From the root, the following example uses Visual Studio 2022 with v143.
 
----
+```powershell
+.\karizmi\tools\Build-Apps.ps1 -CleanBuild -PlatformToolset v143 -PackageFolder out-preview
+```
 
-<p align="center">
-  <a href="https://github.com/ultravnc" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/github-%23121011.svg?style=for-the-badge&logo=github&logoColor=white" alt="UltraVNC GitHub"></a>
-  <a href="https://mastodon.social/@ultravnc" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/mastodon-black?style=for-the-badge&logo=mastodon" alt="UltraVNC Mastodon"></a>
-  <a href="https://bsky.app/profile/ultravnc.bsky.social" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/Bluesky-0285FF?style=for-the-badge&logo=Bluesky&logoColor=white" alt="UltraVNC Bluesky"></a>
-  <a href="https://www.facebook.com/Ultravnc1" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/Facebook-%231877F2.svg?style=for-the-badge&logo=Facebook&logoColor=white" alt="UltraVNC Facebook"></a>
-  <a href="https://x.com/ultravnc1" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/X-%23000000.svg?style=for-the-badge&logo=X&logoColor=white" alt="UltraVNC X/Twitter"></a>
-  <a href="https://www.reddit.com/r/ultravnc" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/Reddit-000?style=for-the-badge&logo=reddit&logoColor=FF4500" alt="UltraVNC Reddit"></a>
-</p>
+The tested local toolchain used v145. A build without a publisher public key supports trial and development. Follow the [build guide](BUILD-KARIZMI.md) for verification keys, caches, CI and output paths.
+
+```text
+karizmi/
+  include/karizmi/   Shared interfaces and engine boundary
+  src/               Applications, protocol, runtime, licensing and service
+  tests/             CTest targets and transport measurement
+  tools/             Build, validation, service and publisher tools
+vncviewer/           Adapted UltraVNC viewer
+winvnc/              Adapted capture server and hooks
+branding/            Karizmi icons and source artwork
+.github/workflows/   Windows build and verification
+```
+
+## Validation and roadmap
+
+Six local suites cover core logic, security, networking, licensing, issuer UI and layout. Synthetic transport tests include ten concurrent encrypted peers. The developer previously reported a three-laptop LAN demonstration. Neither result verifies the latest binaries with ten live desktops. See the [test matrix](karizmi/TESTING.md) and [repository report](REPOSITORY-IMPROVEMENT-REPORT.md).
+
+Before wider deployment, repeat physical Wi-Fi and Ethernet changes, test two live students and full classes, exercise UAC and service lifecycle, run hosted CI, and complete independent security and distribution reviews. IPv6, pre-login capture and permanent device enrollment are outside this preview.
+
+## Responsible use and contribution
+
+Use Karizmi only for authorized educational monitoring and administration. Obtain permission, disclose monitoring and respect applicable law and institutional privacy obligations. Unauthorized monitoring may violate the law. See [security reporting](SECURITY.md) for private disclosure and deployment limits.
+
+The public project is maintained under [AKKarizmi](https://github.com/AKKarizmi). Read [contributing](CONTRIBUTING.md) before opening a [non-sensitive issue](https://github.com/AKKarizmi/Karizmi-EMS/issues) or proposing changes.
+
+## Attribution and license
+
+With credit to **[UltraVNC and its contributors](https://github.com/ultravnc/UltraVNC)** for the remote-desktop engines. Retain upstream copyright and license notices. See the [GNU GPL v3 text](LICENSE) and [third-party attribution](THIRD-PARTY-NOTICES.md). Individual files retain their stated terms. Distribute corresponding source with the binaries.

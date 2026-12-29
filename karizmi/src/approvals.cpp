@@ -50,7 +50,7 @@ std::vector<Approval> ApprovalStore::load() const {
             entry.label=reader.text();entry.address=reader.text(15);entry.bootstrap=reader.u16();entry.stream=reader.u16();
             readArray(reader,entry.current);readArray(reader,entry.pending);readArray(reader,entry.previous);
             auto pending=reader.u16(),input=reader.u16();entry.previousDeadline=reader.u64();reader.end();
-            if(pending>1 || input>1 || !validDeviceLabel(entry.label) || !parseAddress(entry.address) || !entry.bootstrap || !entry.stream || name(entry.peer)!=valueName)throw 0;
+            if(pending>1 || input>1 || !validDeviceLabel(entry.label) || !parseAddress(entry.address) || entry.bootstrap!=BootstrapPort || entry.stream!=StreamPort || name(entry.peer)!=valueName)throw 0;
             entry.hasPending=pending!=0;entry.inputAvailable=input!=0;result.push_back(entry);
         } catch(...) { /* Corrupt/foreign records never authorize a connection. */ }
         SecureZeroMemory(plain.pbData,plain.cbData);LocalFree(plain.pbData);
@@ -58,7 +58,7 @@ std::vector<Approval> ApprovalStore::load() const {
     return result;
 }
 bool ApprovalStore::save(const Approval& entry) {
-    if(!key_ || entry.role!=role_ || !validDeviceLabel(entry.label) || !parseAddress(entry.address))return false;
+    if(!key_ || entry.role!=role_ || entry.bootstrap!=BootstrapPort || entry.stream!=StreamPort || !validDeviceLabel(entry.label) || !parseAddress(entry.address))return false;
     DWORD count{};if(RegQueryInfoKeyW(key_,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,&count,nullptr,nullptr,nullptr,nullptr)!=ERROR_SUCCESS)return false;
     auto valueName=name(entry.peer);DWORD existing{};
     if(count>=(role_==Role::Teacher?10u:1u) && RegQueryValueExW(key_,valueName.c_str(),nullptr,nullptr,nullptr,&existing)!=ERROR_SUCCESS)return false;
@@ -71,6 +71,13 @@ bool ApprovalStore::save(const Approval& entry) {
     if(success) { success=RegSetValueExW(key_,valueName.c_str(),0,REG_BINARY,encrypted.pbData,encrypted.cbData)==ERROR_SUCCESS;LocalFree(encrypted.pbData); }
     return success;
 }
-void ApprovalStore::remove(const InstanceId& peer){if(key_)RegDeleteValueW(key_,name(peer).c_str());}
+bool ApprovalStore::remove(const InstanceId& peer) {
+    if (!key_) return false;
+    const auto value = name(peer);
+    const auto result = RegDeleteValueW(key_,value.c_str());
+    if (result==ERROR_SUCCESS || result==ERROR_FILE_NOT_FOUND) return true;
+    // If deletion failed but writes are possible, leave no recoverable value.
+    return RegSetValueExW(key_,value.c_str(),0,REG_NONE,nullptr,0)==ERROR_SUCCESS;
+}
 void ApprovalStore::clear(){if(key_)RegDeleteTreeW(key_,nullptr);}
 }

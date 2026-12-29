@@ -19,7 +19,7 @@ public:
     ~ApprovalStore();
     std::vector<Approval> load() const;
     bool save(const Approval& record);
-    void remove(const InstanceId& peer);
+    bool remove(const InstanceId& peer);
     void clear();
 private:
     Role role_; HKEY key_=nullptr; std::array<uint8_t,8> logon_{};

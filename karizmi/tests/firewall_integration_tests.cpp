@@ -69,12 +69,14 @@ int main() {
             require(countRules(rules.p, prefix + L".Discovery") == 4, "duplicate fixture missing");
             apply();
             require(countRules(rules.p, prefix + L".Discovery") == 1, "old duplicates not consolidated");
-            request.bootstrap += 10; apply();
+            request.bootstrap += 10;
+            require(firewall.apply(request).error==ERROR_INVALID_PARAMETER,"unbound bootstrap port accepted");
+            request.bootstrap=BootstrapPort; apply();
             require(countRules(rules.p, prefix + L".Bootstrap") == 1, "scope update accumulated");
             Com<INetFwRule> bootstrap; check(rules->Item(Bstr(prefix + L".Bootstrap"), bootstrap.address()));
             BSTR port = nullptr; check(bootstrap->get_LocalPorts(&port));
             const bool correctPort = port && std::to_wstring(request.bootstrap) == port; SysFreeString(port);
-            require(correctPort, "existing rule not updated");
+            require(correctPort, "invalid port request changed a rule");
 
             request.mode = AccessMode::Session; strcpy_s(request.peer, "192.0.2.1"); apply();
             require(countRules(rules.p, prefix + L".Discovery") == 0 && countRules(rules.p, prefix + L".Bootstrap") == 0, "recovery access not removed");

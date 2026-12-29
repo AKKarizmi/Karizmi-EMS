@@ -1,3 +1,5 @@
+> **Historical record.** This page describes an earlier revision. See [the current specification](TECHNICAL-SPECIFICATION.md) and [test matrix](TESTING.md) for the present preview.
+
 # Portfolio and LinkedIn presentation
 
 ## Short project description

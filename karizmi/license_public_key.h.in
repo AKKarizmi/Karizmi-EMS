@@ -1,3 +1,4 @@
 // Generated from public verification material only. Never include a private key.
 #pragma once
 inline constexpr const char* KarizmiLicensePublicKeyHex = "@KARIZMI_LICENSE_PUBLIC_KEY_HEX@";
+inline constexpr const char* KarizmiLicensePreviousPublicKeyHex = "@KARIZMI_LICENSE_PREVIOUS_PUBLIC_KEY_HEX@";

@@ -1,38 +1,31 @@
 [CmdletBinding()]
-param([string]$PlatformToolset = 'v145', [switch]$SkipCore, [switch]$SkipDependencies,
+param([ValidateSet('v143','v145')][string]$PlatformToolset = 'v145', [switch]$SkipCore, [switch]$SkipDependencies,
     [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$PackageFolder = 'out', [string]$LicensePublicKeyFile = '',
-    [switch]$SkipOwnerTools)
+    [switch]$SkipOwnerTools, [switch]$NonInteractiveTests, [switch]$CleanBuild, [string]$PreviousLicensePublicKeyFile = '')
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
-$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-if (!(Test-Path -LiteralPath $vswhere)) { throw 'Install Visual Studio C++ Build Tools and the Windows SDK. See BUILD-KARIZMI.md.' }
-$installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-if (!$installation) { throw 'Install Visual Studio C++ build tools.' }
-$devcmd = Join-Path $installation 'Common7/Tools/VsDevCmd.bat'
-$environment = & cmd.exe /d /c "call `"$devcmd`" -no_logo -arch=x64 `& set"
-if ($LASTEXITCODE) { throw 'Cannot initialize Visual Studio x64 environment.' }
-foreach ($line in $environment) { if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process') } }
-foreach ($tool in @('cmake', 'ninja', 'msbuild', 'cl', 'python', 'nmake')) {
-    if (!(Get-Command $tool -ErrorAction SilentlyContinue)) { throw "Missing $tool. See BUILD-KARIZMI.md." }
-}
-if (!$SkipCore) { & (Join-Path $PSScriptRoot 'Build-Core.ps1') -LicensePublicKeyFile $LicensePublicKeyFile; if (!$?) { throw 'Shared component build failed.' } }
+. (Join-Path $PSScriptRoot 'Initialize-Build.ps1')
 Push-Location $root
 try {
-    if ($SkipCore) {
-        $licenseKey = ''
-        if ($LicensePublicKeyFile) { $licenseKey = (Get-Content -LiteralPath $LicensePublicKeyFile -Raw).Trim(); if ($licenseKey -notmatch '^[0-9A-Fa-f]{64}$') { throw 'Expected an Ed25519 public key hex file.' } }
-        & cmake --fresh -S karizmi -B karizmi/build/release -G Ninja -DCMAKE_BUILD_TYPE=Release -DKARIZMI_SECURITY=ON "-DKARIZMI_LICENSE_PUBLIC_KEY_HEX=$licenseKey"
-        if ($LASTEXITCODE) { throw 'Shared component configuration failed.' }
-        if ($SkipOwnerTools) {
-            # Owner tools may be running while classroom packages are rebuilt.
-            # Keep all regression executables, including the issuer GUI test.
-            & cmake --build karizmi/build/release --target karizmi_app KarizmiStudentService karizmi_core_tests karizmi_security_tests karizmi_license_tests karizmi_network_tests karizmi_ui_tests karizmi_issuer_ui_tests
-        } else {
-            & cmake --build karizmi/build/release
+    $package = Join-Path $root "karizmi/$PackageFolder"
+    if (Test-Path -LiteralPath $package) {
+        if ((Get-Item -Force -LiteralPath $package).Attributes -band [IO.FileAttributes]::ReparsePoint -or
+            (Get-ChildItem -LiteralPath $package -Force)) {
+            throw 'Use a new, empty -PackageFolder. Existing packages and customer files are never merged or overwritten.'
         }
-        if ($LASTEXITCODE) { throw 'Shared component compilation failed.' }
-        & ctest --test-dir karizmi/build/release --output-on-failure
-        if ($LASTEXITCODE) { throw 'Shared component tests failed.' }
+    }
+    if ($CleanBuild) {
+        $sourceVersion = (Get-Content karizmi/dependencies.json -Raw | ConvertFrom-Json).botan.version
+        foreach ($path in @('karizmi/build/engine','karizmi/build/release','karizmi/vendor/botan-build',"karizmi/vendor/Botan-$sourceVersion",'rdr/x64','omnithread/x64','lzo/x64')) {
+            if (Test-Path -LiteralPath $path) { throw "Clean build requires a fresh source directory. Found $path." }
+        }
+        if ($SkipCore) { throw '-CleanBuild cannot reuse a compiled Botan.' }
+    }
+    if (!$SkipDependencies) {
+        $vcpkg = if ($env:VCPKG_ROOT) { Join-Path $env:VCPKG_ROOT 'vcpkg.exe' } else { Join-Path $installation 'VC/vcpkg/vcpkg.exe' }
+        if (!(Test-Path -LiteralPath $vcpkg)) { $vcpkg = (Get-Command vcpkg).Source }
+        & $vcpkg install --triplet x64-windows-static --x-install-root=karizmi/vendor/vcpkg_installed --x-buildtrees-root=karizmi/vendor/vcpkg-buildtrees --downloads-root=karizmi/vendor/downloads --x-packages-root=karizmi/vendor/vcpkg-packages
+        if ($LASTEXITCODE) { throw 'UltraVNC dependency installation failed.' }
     }
     $dependencyRoot = Join-Path $root 'karizmi/vendor/vcpkg_installed/x64-windows-static'
     foreach ($required in @('include/zlib.h', 'lib/zlib.lib', 'lib/zstd.lib', 'lib/jpeg.lib', 'lib/turbojpeg.lib', 'lib/lzma.lib', 'lib/libsodium.lib', 'lib/minizip-ng.lib', 'lib/bz2.lib')) {
@@ -40,12 +33,24 @@ try {
     }
     $notices = @(Get-ChildItem -LiteralPath (Join-Path $dependencyRoot 'share') -Filter copyright -Recurse -File)
     if (!$notices.Count) { throw 'Missing vcpkg copyright notices. Restore dependencies before packaging.' }
-    if (!$SkipDependencies) {
-        $vcpkg = Join-Path $installation 'VC/vcpkg/vcpkg.exe'
-        if (!(Test-Path -LiteralPath $vcpkg)) { $vcpkg = (Get-Command vcpkg).Source }
-        & $vcpkg install --triplet x64-windows-static --x-install-root=karizmi/vendor/vcpkg_installed --x-buildtrees-root=karizmi/vendor/vcpkg-buildtrees --downloads-root=karizmi/vendor/downloads --x-packages-root=karizmi/vendor/vcpkg-packages
-        if ($LASTEXITCODE) { throw 'UltraVNC dependency installation failed.' }
+    foreach ($port in @('bzip2','libjpeg-turbo','liblzma','libsodium','minizip-ng','zlib','zstd')) {
+        if (!(Test-Path -LiteralPath (Join-Path $dependencyRoot "share/$port/copyright") -PathType Leaf)) {
+            throw "Missing vcpkg notice for $port."
+        }
     }
+    & python karizmi/tools/verify_dependencies.py
+    if ($LASTEXITCODE) { throw 'Engine dependency metadata or integrity check failed.' }
+    $coreOptions = @{
+        DeveloperEnvironment = $true
+        LicensePublicKeyFile = $LicensePublicKeyFile
+        PreviousLicensePublicKeyFile = $PreviousLicensePublicKeyFile
+        ReuseBotan = $SkipCore
+        SkipOwnerTools = $SkipOwnerTools
+        NonInteractiveTests = $NonInteractiveTests
+    }
+    & (Join-Path $PSScriptRoot 'Build-Core.ps1') @coreOptions
+    if (!$?) { throw 'Shared component build failed.' }
+    $botanVersion = (Get-Content karizmi/dependencies.json -Raw | ConvertFrom-Json).botan.version
     $props = Join-Path $root 'karizmi/Karizmi.Engine.props'
     foreach ($project in @('vncviewer/vncviewer.vcxproj','winvnc/vnchooks/vnchooks.vcxproj','winvnc/winvnc/winvnc.vcxproj')) {
         & msbuild $project /m /t:Build /p:Configuration=Release /p:Platform=x64 "/p:PlatformToolset=$PlatformToolset" "/p:ForceImportBeforeCppTargets=$props" /p:PostBuildEventUseInBuild=false /p:PreLinkEventUseInBuild=false /p:CustomBuildAfterTargets= /p:CustomBuildBeforeTargets= /p:BuildProjectReferences=true /v:minimal /nologo
@@ -58,10 +63,10 @@ try {
     Copy-Item -LiteralPath karizmi/build/engine/winvnc/KarizmiStudent.exe -Destination $student
     Copy-Item -LiteralPath karizmi/build/engine/vnchooks/vnchooks.dll -Destination $student
     Copy-Item -LiteralPath karizmi/build/release/KarizmiStudentService.exe -Destination $student
-    Copy-Item -LiteralPath karizmi/tools/Install-StudentService.ps1,karizmi/tools/Uninstall-StudentService.ps1,karizmi/SERVICE.md -Destination $student
+    Copy-Item -LiteralPath karizmi/tools/Install-StudentService.ps1,karizmi/tools/Uninstall-StudentService.ps1 -Destination $student
     foreach ($destination in @($teacher,$student)) {
         Copy-Item -LiteralPath LICENSE -Destination $destination
-        Copy-Item -LiteralPath karizmi/vendor/Botan-3.13.0/license.txt -Destination (Join-Path $destination 'Botan-LICENSE.txt')
+        Copy-Item -LiteralPath "karizmi/vendor/Botan-$botanVersion/license.txt" -Destination (Join-Path $destination 'Botan-LICENSE.txt')
         Copy-Item -LiteralPath karizmi/PACKAGE-README.md -Destination (Join-Path $destination 'README.md')
         Copy-Item -LiteralPath karizmi/TECHNICAL-SPECIFICATION.md,karizmi/THIRD-PARTY-NOTICES.md -Destination $destination
         $noticeDir = Join-Path $destination 'third-party-licenses'
@@ -72,8 +77,9 @@ try {
             New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
             Copy-Item -LiteralPath $notice.FullName -Destination $target
         }
-        Copy-Item -LiteralPath karizmi/SERVICE.md,karizmi/UI-VALIDATION.md,karizmi/CLASSROOM.md,karizmi/RECOVERY-VALIDATION.md -Destination $destination
+        Copy-Item -LiteralPath karizmi/SERVICE.md,SECURITY.md,karizmi/CLASSROOM.md -Destination $destination
         Copy-Item -LiteralPath karizmi/LICENSING.md -Destination $destination
     }
+    & (Join-Path $PSScriptRoot 'Test-Packages.ps1') -PackageRoot $package
     Write-Host "Built packages: $teacher and $student"
 } finally { Pop-Location }

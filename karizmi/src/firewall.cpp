@@ -38,12 +38,12 @@ std::wstring identity(const std::wstring& path, DWORD session) {
     for (auto b : digest) out << std::hex << std::setw(2) << std::setfill(L'0') << unsigned(b);
     return out.str();
 }
-std::wstring subnetScope() {
-    std::wstring out; for (const auto& adapter : adapters()) { if (!out.empty()) out += L","; out += wide(adapter.subnet); }
+std::wstring subnetScope(const std::vector<Adapter>& interfaces) {
+    std::wstring out; for (const auto& adapter : interfaces) { if (!out.empty()) out += L","; out += wide(adapter.subnet); }
     if (out.empty()) throw Failure{HRESULT_FROM_WIN32(ERROR_NETWORK_UNREACHABLE)}; return out;
 }
-std::wstring localScope() {
-    std::wstring out; for (const auto& adapter : adapters()) { if (!out.empty()) out += L","; out += wide(adapter.address); }
+std::wstring localScope(const std::vector<Adapter>& interfaces) {
+    std::wstring out; for (const auto& adapter : interfaces) { if (!out.empty()) out += L","; out += wide(adapter.address); }
     if (out.empty()) throw Failure{HRESULT_FROM_WIN32(ERROR_NETWORK_UNREACHABLE)}; return out;
 }
 struct RuleSpec { std::wstring suffix, addresses, locals, port; long protocol; };
@@ -89,7 +89,8 @@ public:
         try {
             if (request.mode == AccessMode::Remove) { remove(); current_.clear(); wcscpy_s(result.message, L"Karizmi access removed. Other firewall rules are unchanged."); return result; }
             std::vector<RuleSpec> desired;
-            auto locals = localScope(); auto subnets = subnetScope();
+            const auto interfaces=adapters();
+            auto locals = localScope(interfaces); auto subnets = subnetScope(interfaces);
             if (role_ == Role::Teacher) {
                 desired.push_back({L"Discovery", subnets, locals, L"*", NET_FW_IP_PROTOCOL_UDP});
             } else {
@@ -99,6 +100,19 @@ public:
                 }
                 if (request.mode == AccessMode::Session) desired.push_back({L"Stream", wide(request.peer), locals, std::to_wstring(request.stream), NET_FW_IP_PROTOCOL_TCP});
             }
+            // Run fallible diagnostics before modifying any rule.
+            std::wstring text = L"Rule configured. Connection has not been tested.";
+            long profiles = 0; check(policy_->get_CurrentProfileTypes(&profiles));
+            for (auto profile : {NET_FW_PROFILE2_DOMAIN, NET_FW_PROFILE2_PRIVATE, NET_FW_PROFILE2_PUBLIC}) {
+                if (!(profiles & profile)) continue;
+                VARIANT_BOOL enabled = VARIANT_FALSE, blocked = VARIANT_FALSE;
+                check(policy_->get_FirewallEnabled(profile, &enabled)); check(policy_->get_BlockAllInboundTraffic(profile, &blocked));
+                if (enabled != VARIANT_TRUE) text += L" Windows Firewall is disabled for an active profile.";
+                if (blocked == VARIANT_TRUE) text += L" An active profile blocks all inbound connections.";
+            }
+            NET_FW_MODIFY_STATE modify{};
+            if (SUCCEEDED(policy_->get_LocalPolicyModifyState(&modify)) && modify != NET_FW_MODIFY_STATE_OK) text += L" Managed policy may prevent local rules from taking effect.";
+            text += diagnose();
             const auto previous = current_;
             try {
                 for (const auto& spec : desired) put(spec, request);
@@ -116,18 +130,6 @@ public:
                 } catch (...) { try { remove(); } catch (...) {} current_.clear(); }
                 std::rethrow_exception(failure);
             }
-            std::wstring text = L"Rule configured. Connection has not been tested.";
-            long profiles = 0; check(policy_->get_CurrentProfileTypes(&profiles));
-            for (auto profile : {NET_FW_PROFILE2_DOMAIN, NET_FW_PROFILE2_PRIVATE, NET_FW_PROFILE2_PUBLIC}) {
-                if (!(profiles & profile)) continue;
-                VARIANT_BOOL enabled = VARIANT_FALSE, blocked = VARIANT_FALSE;
-                check(policy_->get_FirewallEnabled(profile, &enabled)); check(policy_->get_BlockAllInboundTraffic(profile, &blocked));
-                if (enabled != VARIANT_TRUE) text += L" Windows Firewall is disabled for an active profile.";
-                if (blocked == VARIANT_TRUE) text += L" An active profile blocks all inbound connections.";
-            }
-            NET_FW_MODIFY_STATE modify{};
-            if (SUCCEEDED(policy_->get_LocalPolicyModifyState(&modify)) && modify != NET_FW_MODIFY_STATE_OK) text += L" Managed policy may prevent local rules from taking effect.";
-            text += diagnose();
             wcsncpy_s(result.message, text.c_str(), _TRUNCATE);
         } catch (const Failure& e) { result.error = uint32_t(e.code); wcscpy_s(result.message, L"Firewall operation failed. Check administrator permissions, the Windows Firewall service, and managed policy. Partial new access was removed where possible."); }
         catch (...) { result.error = ERROR_GEN_FAILURE; wcscpy_s(result.message, L"Firewall setup failed."); }
@@ -154,7 +156,9 @@ private:
                 BSTR actual = nullptr; check((rule.p->*getter)(&actual));
                 std::wstring result = actual ? actual : L""; SysFreeString(actual); return result;
             };
-            if (text(&INetFwRule::get_Name) != name) continue;
+            const auto actualName=text(&INetFwRule::get_Name);
+            if (_wcsicmp(actualName.c_str(),name.c_str())) continue;
+            if (actualName!=name) throw Failure{E_ACCESSDENIED};
             if (_wcsicmp(text(&INetFwRule::get_ApplicationName).c_str(), path_.c_str()) ||
                 text(&INetFwRule::get_Grouping) != L"Karizmi Exam temporary access") throw Failure{E_ACCESSDENIED};
             ++count;
@@ -196,7 +200,9 @@ private:
         };
         VARIANT_BOOL enabled = VARIANT_FALSE; check(readback->get_Enabled(&enabled));
         if (enabled != VARIANT_TRUE) throw Failure{E_FAIL};
-        if (_wcsicmp(stringValue(&INetFwRule::get_ApplicationName).c_str(), path_.c_str()) ||
+        if (stringValue(&INetFwRule::get_Name)!=prefix_+L"."+spec.suffix ||
+            stringValue(&INetFwRule::get_Grouping)!=L"Karizmi Exam temporary access" ||
+            _wcsicmp(stringValue(&INetFwRule::get_ApplicationName).c_str(), path_.c_str()) ||
             stringValue(&INetFwRule::get_LocalPorts) != spec.port ||
             addressSet(stringValue(&INetFwRule::get_RemoteAddresses)) != addressSet(spec.addresses) ||
             addressSet(stringValue(&INetFwRule::get_LocalAddresses)) != addressSet(spec.locals) ||
@@ -218,7 +224,14 @@ private:
             count = remaining;
         }
     }
-    void remove() { for (const auto* suffix : {L"Discovery", L"Bootstrap", L"Stream"}) eraseRule(suffix); }
+    void remove() {
+        std::exception_ptr failure;
+        for (const auto* suffix : {L"Stream",L"Bootstrap",L"Discovery"}) {
+            try { eraseRule(suffix); }
+            catch (...) { if(!failure) failure=std::current_exception(); }
+        }
+        if(failure) std::rethrow_exception(failure);
+    }
     std::wstring diagnose() {
         Com<IUnknown> unknown; check(rules_->get__NewEnum(unknown.address())); Com<IEnumVARIANT> iterator;
         check(unknown->QueryInterface(IID_IEnumVARIANT, reinterpret_cast<void**>(iterator.address())));
@@ -245,7 +258,9 @@ private:
     Handle guard_; std::vector<RuleSpec> current_; FirewallRequest currentRequest_{};
 };
 bool transfer(HANDLE pipe, void* data, DWORD length, bool write, HANDLE parent = nullptr) {
-    Handle event; event.h = CreateEventW(nullptr, TRUE, FALSE, nullptr); OVERLAPPED operation{}; operation.hEvent = event.h;
+    Handle event; event.h = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if(!event.h) return false;
+    OVERLAPPED operation{}; operation.hEvent = event.h;
     DWORD count = 0; BOOL ok = write ? WriteFile(pipe, data, length, &count, &operation) : ReadFile(pipe, data, length, &count, &operation);
     if (!ok && GetLastError() == ERROR_IO_PENDING) {
         HANDLE waits[]{event.h, parent}; DWORD result = WaitForMultipleObjects(parent ? 2 : 1, waits, FALSE, write ? 5000 : (parent ? INFINITE : 10000));
@@ -257,7 +272,8 @@ bool transfer(HANDLE pipe, void* data, DWORD length, bool write, HANDLE parent =
 }
 bool validateFirewallRequest(const FirewallRequest& r) {
     if (r.version != 1 || uint32_t(r.mode) > uint32_t(AccessMode::Recovery)) return false;
-    if (r.discovery < 1024 || r.discovery > 65535 || r.bootstrap < 1024 || r.bootstrap > 65535 || r.stream < 1024 || r.stream > 65535 || r.bootstrap == r.stream) return false;
+    // Protocol 3 binds these exact listeners. IPC cannot select unrelated ports.
+    if (r.discovery!=DiscoveryPort || r.bootstrap!=BootstrapPort || r.stream!=StreamPort) return false;
     if (!memchr(r.peer, 0, sizeof(r.peer))) return false;
     return r.mode != AccessMode::Session || parseAddress(r.peer).has_value();
 }
@@ -304,7 +320,9 @@ void FirewallBroker::start(HWND owner) {
         PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 8192, 8192, 0, &attributes);
     LocalFree(descriptor); if (pipe_ == INVALID_HANDLE_VALUE) throw Failure{HRESULT_FROM_WIN32(GetLastError())};
     Handle event; event.h = CreateEventW(nullptr, TRUE, FALSE, nullptr); OVERLAPPED connection{}; connection.hEvent = event.h;
-    ConnectNamedPipe(pipe_, &connection);
+    if(!event.h) throw Failure{HRESULT_FROM_WIN32(GetLastError())};
+    if(!ConnectNamedPipe(pipe_, &connection) && GetLastError()!=ERROR_IO_PENDING)
+        throw Failure{HRESULT_FROM_WIN32(GetLastError())};
     auto args = L"--karizmi-firewall-helper " + std::to_wstring(GetCurrentProcessId()) + L" " + token.str(); auto path = executable();
     SHELLEXECUTEINFOW info{sizeof(info)}; info.hwnd = owner; info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
     info.lpVerb = L"runas"; info.lpFile = path.c_str(); info.lpParameters = args.c_str(); info.nShow = SW_HIDE;
@@ -318,11 +336,26 @@ void FirewallBroker::start(HWND owner) {
 FirewallResult FirewallBroker::configure(HWND owner, const FirewallRequest& request) {
     std::lock_guard lock(mutex_); FirewallResult result{};
     if (!validateFirewallRequest(request)) { result.error = ERROR_INVALID_PARAMETER; wcscpy_s(result.message, L"Invalid firewall request."); return result; }
+    // A queued refresh cannot reinstall access after a user's Remove action.
+    // Internal teardown between students retains approval for this run.
+    if (owner && request.mode == AccessMode::Remove) setupApproved_ = false;
+    if (!owner && request.mode != AccessMode::Remove && !setupApproved_) {
+        result.error = ERROR_ACCESS_DENIED;
+        wcscpy_s(result.message, L"Use Set up exam connection to authorize access.");
+        return result;
+    }
     try {
-        if (pipe_ == INVALID_HANDLE_VALUE) start(owner);
+        if (pipe_ == INVALID_HANDLE_VALUE) {
+            // Only a user-initiated setup/removal has a window. A retry after
+            // helper loss must never trigger unattended elevation prompts.
+            if (!owner) throw Failure{HRESULT_FROM_WIN32(ERROR_BROKEN_PIPE)};
+            start(owner);
+        }
         auto copy = request;
         if (!transfer(pipe_, &copy, sizeof(copy), true) || !transfer(pipe_, &result, sizeof(result), false)) throw Failure{HRESULT_FROM_WIN32(ERROR_BROKEN_PIPE)};
+        if (owner && request.mode != AccessMode::Remove && !result.error) setupApproved_ = true;
     } catch (const Failure& e) {
+        setupApproved_ = false;
         result.error = uint32_t(e.code);
         if (e.code == HRESULT_FROM_WIN32(ERROR_CANCELLED)) wcscpy_s(result.message, L"Administrator approval was cancelled. Access was not configured.");
         else wcscpy_s(result.message, L"Firewall helper unavailable. Check administrator permissions and Windows Firewall policy/service.");

@@ -1,3 +1,5 @@
+> **Historical record.** This page describes an earlier revision. See [the current specification](TECHNICAL-SPECIFICATION.md) and [test matrix](TESTING.md) for the present preview.
+
 # Public portfolio preparation audit
 
 Prepared 2026-11-08 (Asia/Kabul). No application source, protocol, authentication, cryptography, or security control was changed. No commit, tag, GitHub metadata update, release, or upload was performed.

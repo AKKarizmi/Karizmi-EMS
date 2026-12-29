@@ -1,3 +1,10 @@
 /vendor/
 /build/
 /out/
+/out-*/
+/owner-tools*/
+/publisher-keys/
+/artifacts/
+/dist/
+/diagnostics/
+/build-*/

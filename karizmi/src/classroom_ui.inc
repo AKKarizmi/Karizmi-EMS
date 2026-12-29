@@ -11,8 +11,10 @@ struct ClassroomWindow {
     std::future<FirewallResult> firewallTask;
     Tick nextPaint=0; int selected=-1;
     Tick nextLicenseCheck=0;
+    bool awaitingScan=true;
     static std::string licenseDetails(const LicenseStatus& state) {
         std::string text=state.message+"\n\nInstallation ID: "+installationText(state.installation);
+        for(size_t i=0;i<state.verificationKeyIds.size();++i)text+="\n"+std::string(i?"Previous verification key ID: ":"Current verification key ID: ")+state.verificationKeyIds[i];
         if(!state.license && state.trialEnds)text+="\nFree trial deadline: "+licenseDate(state.trialEnds);
         if(state.license){auto& license=*state.license;text+="\nOrganization: "+license.organization+"\nKind: "+(license.kind==LicenseKind::Test?std::string("TEST - no grace"):std::string("Standard"))+"\nValid from: "+licenseDate(license.starts)+"\nExpiry: "+licenseDate(license.expires);
             if(license.grace)text+="\nGrace deadline: "+licenseDate(license.expires+license.grace);text+="\nStudent allowance: 10";}
@@ -147,7 +149,9 @@ struct ClassroomWindow {
         std::string value; for(auto c:std::wstring(code)) value+=char(c);
         if(!validCode(value)) throw std::runtime_error("Enter eight decimal digits.");
         for(auto& peer:peers) if(peer.id==target.instance) {
-            peer.ui->app.connectTeacher(target,value); return;
+            peer.ui->app.connectTeacher(target,value);
+            SetWindowTextW(child(202),L"");
+            return;
         }
         if(peers.size()==10) {
             auto ended=std::find_if(peers.begin(),peers.end(),[](auto& peer){return peer.ui->app.display().session.state==State::Ended;});
@@ -155,11 +159,9 @@ struct ClassroomWindow {
             ended->ui->app.shutdown(); ended->ui->engine.dispatch(); DestroyWindow(ended->ui->window);
             if(ended->frame) DeleteObject(ended->frame); peers.erase(ended);
         }
-        auto ui=std::make_unique<App>(Role::Teacher,instance,callbacks,resources); ui->sessionWindow=true;
-        ui->window=CreateWindowExW(0,L"KarizmiMain",L"Karizmi Teacher — Student session",MainStyle,CW_USEDEFAULT,CW_USEDEFAULT,620,610,window,nullptr,instance,ui.get());
-        auto bounds=ui->outerBounds(DefaultWidth,DefaultHeight);
-        SetWindowPos(ui->window,nullptr,0,0,bounds.right-bounds.left,bounds.bottom-bounds.top,SWP_NOMOVE|SWP_NOZORDER);
-        ui->app.connectTeacher(target,value);
+        auto ui=makeSession();
+        try { ui->app.connectTeacher(target,value); }
+        catch (...) { DestroyWindow(ui->window); throw; }
         peers.push_back({target.instance,std::move(ui)}); SetWindowTextW(child(202),L"");
     }
     void tick() {
@@ -172,13 +174,23 @@ struct ClassroomWindow {
         dispatchControlHandoff();
         for(auto& peer:peers) {
             peer.ui->engine.dispatch();
-            if(peer.ui->app.display().awaitingConfirmation && !IsWindowVisible(peer.ui->window)) peer.ui->show();
+            auto state=peer.ui->app.display();
+            if(state.awaitingConfirmation && !IsWindowVisible(peer.ui->window)) peer.ui->show();
+            if(peer.frame && state.session.state!=State::Connected && state.session.state!=State::Recovering) {
+                DeleteObject(peer.frame);
+                peer.frame=nullptr; peer.captured=0;
+            }
         }
         if(firewallTask.valid() && firewallTask.wait_for(std::chrono::milliseconds(0))==std::future_status::ready) {
             auto result=firewallTask.get(); status(result.message); EnableWindow(child(206),TRUE);
         }
         if(now()<nextPaint) return; nextPaint=now()+1000;
         auto found=resources->candidates();
+        const auto scanStatus=resources->diagnostic();
+        if(awaitingScan && !scanStatus.empty() && scanStatus!="Scanning local network...") {
+            if(resources->licensing->status().newSessions) status(wide(scanStatus));
+            awaitingScan=false;
+        }
         bool changed=found.size()!=discoveries.size();
         if(!changed) for(size_t i=0;i<found.size();++i) if(found[i].instance!=discoveries[i].instance || found[i].address!=discoveries[i].address || found[i].label!=discoveries[i].label) changed=true;
         if(changed) {
@@ -214,9 +226,13 @@ struct ClassroomWindow {
         else {
             auto& peer=peers[index]; auto state=peer.ui->app.display();
             auto label=wide(peer.label.empty()?"Pairing…":peer.label); RECT heading=text; heading.bottom=heading.top+scale(20);
-            DrawTextW(item->hDC,label.c_str(),-1,&heading,DT_SINGLELINE|DT_END_ELLIPSIS);
+            DrawTextW(item->hDC,label.c_str(),-1,&heading,DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS);
             RECT footer=text; footer.top=footer.bottom-scale(36);
             std::wstring detail=state.session.state==State::Connected ? (state.session.control?L"CONTROL ON":L"View only") : state.session.state==State::Recovering?L"STALE — Interrupted":wide(state.status);
+            if(state.session.state==State::Recovering && !peer.captured && !state.status.empty())
+                detail=wide(state.status);
+            if(state.session.state==State::Connected && state.session.lastFrame==0)
+                detail=peer.captured?L"STALE - waiting for first frame":detail+L" - waiting for frame";
             if(peer.captured) { if(state.session.state!=State::Connected && state.session.state!=State::Recovering) detail=L"STALE — Disconnected"; detail+=L"\nLast frame "+std::to_wstring((now()-peer.captured)/1000)+L"s ago"; }
             DrawTextW(item->hDC,detail.c_str(),-1,&footer,DT_WORDBREAK|DT_END_ELLIPSIS);
             int top=heading.bottom+scale(4),height=footer.top-top-scale(4),width=text.right-text.left;
@@ -236,7 +252,7 @@ struct ClassroomWindow {
                 if(notification==BN_DOUBLECLICKED) peers[selected].ui->engine.showRemote();
                 else status(L"Double-click to view. Right-click for control, reconnect, disconnect, and session details.");
             } else if(id==203) pair();
-            else if(id==204) { resources->scanNow(); status(wide(resources->diagnostic())); }
+            else if(id==204) { resources->scanNow(); awaitingScan=true; status(L"Scanning local network..."); }
             else if(id==205) { endExam(); status(L"Exam ended. Fresh pairing is required to connect again."); }
             else if(id==210) licenseWindow();
             else if(id==206 && !firewallTask.valid()) { EnableWindow(child(206),FALSE); firewallTask=std::async(std::launch::async,[this]{return resources->setup(window,false);}); }
@@ -277,7 +293,9 @@ LRESULT CALLBACK classroomProc(HWND window,UINT message,WPARAM w,LPARAM l) {
     }
     case WM_DPICHANGED: { app->dpi=HIWORD(w); auto bounds=reinterpret_cast<RECT*>(l); SetWindowPos(window,nullptr,bounds->left,bounds->top,bounds->right-bounds->left,bounds->bottom-bounds->top,SWP_NOZORDER); app->fonts(); app->layout(); return 0; }
     case WM_GETMINMAXINFO: { RECT bounds{0,0,app->scale(900),app->scale(700)}; AdjustWindowRectExForDpi(&bounds,MainStyle,FALSE,0,app->dpi); auto limits=reinterpret_cast<MINMAXINFO*>(l); limits->ptMinTrackSize={bounds.right-bounds.left,bounds.bottom-bounds.top}; return 0; }
-    case WM_CLOSE: ShowWindow(window,SW_HIDE); return 0;
+    case WM_CLOSE:
+        if(GetPropW(window,L"KarizmiTrayRegistered") || app->addTray()) ShowWindow(window,SW_HIDE);
+        return 0;
     case WM_QUERYENDSESSION: app->endExam(); return TRUE;
     case WM_ENDSESSION: if(w) DestroyWindow(window); return 0;
     case WM_DESTROY: KillTimer(window,1); for(auto& peer:app->peers)peer.ui->app.suspend(); Shell_NotifyIconW(NIM_DELETE,&app->tray); PostQuitMessage(0); return 0;

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Session-0 supervisor. Capture, pairing, and UI run under the signed-in user.
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <windows.h>
 #include <wtsapi32.h>
 #include <userenv.h>
@@ -28,7 +26,11 @@ void report(DWORD state, DWORD error = NO_ERROR) {
     status.dwCurrentState = state;
     status.dwControlsAccepted = state == SERVICE_RUNNING ? SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN : 0;
     status.dwWin32ExitCode = error;
-    status.dwWaitHint = state == SERVICE_STOP_PENDING ? 10000 : 0;
+    if (state==SERVICE_START_PENDING || state==SERVICE_STOP_PENDING) {
+        status.dwWaitHint=10000;
+        status.dwCheckPoint=1;
+    }
+    if(error==ERROR_SERVICE_SPECIFIC_ERROR) status.dwServiceSpecificExitCode=1;
     SetServiceStatus(statusHandle,&status);
 }
 DWORD WINAPI control(DWORD code, DWORD, void*, void*) {
@@ -54,6 +56,9 @@ std::wstring executable() {
 }
 void supervise() {
     const auto application = executable();
+    const auto fileAttributes=GetFileAttributesW(application.c_str());
+    if (fileAttributes==INVALID_FILE_ATTRIBUTES || (fileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY)))
+        throw std::runtime_error("Missing or invalid Student agent");
     const auto directory = application.substr(0,application.find_last_of(L"\\/"));
     Handle job(CreateJobObjectW(nullptr,nullptr));
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
@@ -77,6 +82,7 @@ void supervise() {
     DWORD childSession = MAXDWORD;
     std::set<unsigned long long> launchedLogons;
     ULONGLONG nextAttempt = 0;
+    report(SERVICE_RUNNING);
     while (WaitForSingleObject(stopping,1000) == WAIT_TIMEOUT) {
         const DWORD session = WTSGetActiveConsoleSessionId();
         if (process.value && (session != childSession || WaitForSingleObject(process.value,0) == WAIT_OBJECT_0)) {
@@ -118,7 +124,7 @@ void WINAPI serviceMain(DWORD, wchar_t**) {
     statusHandle = RegisterServiceCtrlHandlerExW(ServiceName,control,nullptr);
     if (!statusHandle) return;
     if (!stopping) { report(SERVICE_STOPPED,GetLastError()); return; }
-    report(SERVICE_RUNNING);
+    report(SERVICE_START_PENDING);
     try { supervise(); report(SERVICE_STOPPED); }
     catch (...) { logError(L"Karizmi service initialization"); report(SERVICE_STOPPED,ERROR_SERVICE_SPECIFIC_ERROR); }
 }

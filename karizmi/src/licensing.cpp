@@ -4,6 +4,7 @@
 #include <botan/ed25519.h>
 #include <botan/pubkey.h>
 #include <botan/hex.h>
+#include <botan/hash.h>
 #include <windows.h>
 #include <shlobj.h>
 #include <sddl.h>
@@ -60,14 +61,38 @@ InstanceId parseActivationRequest(std::span<const uint8_t> bytes){Reader r(bytes
 std::vector<uint8_t> licensePayload(const License& l){validate(l);Writer w;w.u32(PayloadMagic);w.u16(2);w.bytes(l.id);w.bytes(l.installation);w.text(l.organization);w.u64(l.issued);w.u64(l.starts);w.u64(l.expires);w.u32(uint32_t(l.grace));w.u16(l.students);w.u16(uint16_t(l.kind));return w.data;}
 std::vector<uint8_t> licenseEnvelope(std::span<const uint8_t> payload,std::span<const uint8_t> signature){if(payload.size()>1024 || signature.size()!=64)throw std::runtime_error("Invalid license envelope");Reader p(payload);auto version=versionHeader(p,PayloadMagic);Writer w;w.u32(EnvelopeMagic);w.u16(version);w.u32(uint32_t(payload.size()));w.bytes(payload);w.bytes(signature);return w.data;}
 License verifyLicense(std::span<const uint8_t> envelope,std::span<const uint8_t> key){
-    if(key.size()!=32)throw std::runtime_error("Licensing verification key is not configured; use a publisher-configured Teacher build");if(envelope.size()>2048)throw std::runtime_error("License file is oversized");Reader r(envelope);auto version=versionHeader(r,EnvelopeMagic);auto size=r.u32();if(size>1024)throw std::runtime_error("Oversized license payload");auto payload=r.bytes(size),sig=r.bytes(64);r.end();
-    Botan::Ed25519_PublicKey publicKey(key);Botan::PK_Verifier verifier(publicKey,"Pure");if(!verifier.verify_message(payload,sig))throw std::runtime_error("License signature is invalid");
+    return verifyTrustedLicense(envelope,{std::vector<uint8_t>(key.begin(),key.end())});
+}
+std::vector<uint8_t> compiledLicenseCurrentPublicKey(){
+    return std::string(KarizmiLicensePublicKeyHex).empty()?std::vector<uint8_t>{}:Botan::hex_decode(KarizmiLicensePublicKeyHex);
+}
+std::string licenseKeyFingerprint(std::span<const uint8_t> key){
+    if(key.size()!=32)throw std::runtime_error("Invalid verification key");
+    auto hash=Botan::HashFunction::create_or_throw("SHA-256");hash->update(key);
+    return Botan::hex_encode(hash->final()).substr(0,16);
+}
+License verifyTrustedLicense(std::span<const uint8_t> envelope,const std::vector<std::vector<uint8_t>>& keys){
+    if(keys.empty() || keys.size()>2 || std::any_of(keys.begin(),keys.end(),[](const auto& key){return key.size()!=32;}))throw std::runtime_error("Licensing verification key is not configured; use a publisher-configured Teacher build");
+    if(envelope.size()>2048)throw std::runtime_error("License file is oversized");Reader r(envelope);auto version=versionHeader(r,EnvelopeMagic);auto size=r.u32();if(size>1024)throw std::runtime_error("Oversized license payload");auto payload=r.bytes(size),sig=r.bytes(64);r.end();
+    bool verified=false;for(const auto& key:keys){Botan::Ed25519_PublicKey publicKey(key);Botan::PK_Verifier verifier(publicKey,"Pure");if(verifier.verify_message(payload,sig)){verified=true;break;}}
+    if(!verified){std::string ids;for(const auto& key:keys){if(!ids.empty())ids+=", ";ids+=licenseKeyFingerprint(key);}
+        throw std::runtime_error("License signature does not match this Teacher build (or the file was altered). Trusted key IDs: "+ids+". Compare these with Check signing key in the matching issuer. Importing cannot change trusted keys.");}
     Reader p(payload);if(versionHeader(p,PayloadMagic)!=version)throw std::runtime_error("License envelope/payload versions differ");License l;l.id=readId(p);l.installation=readId(p);l.organization=p.text();l.issued=p.u64();l.starts=p.u64();l.expires=p.u64();l.grace=p.u32();l.students=p.u16();if(version==2)l.kind=LicenseKind(p.u16());else if(l.grace!=LicenseGrace)throw std::runtime_error("Unsupported legacy grace period");p.end();validate(l);return l;
 }
-LicenseManager::LicenseManager(std::filesystem::path directory,std::vector<uint8_t> key,LicenseClock clock):directory_(std::move(directory)),publicKey_(std::move(key)),clock_(std::move(clock)){
+LicenseManager::LicenseManager(std::filesystem::path directory,std::vector<uint8_t> key,LicenseClock clock,std::vector<uint8_t> previousKey):directory_(std::move(directory)),clock_(std::move(clock)){
     try {
         if(!clock_.utc)clock_.utc=licenseUtc;if(!clock_.monotonic)clock_.monotonic=[]{return GetTickCount64();};
-        if(publicKey_.empty() && std::string(KarizmiLicensePublicKeyHex).size()==64)publicKey_=Botan::hex_decode(KarizmiLicensePublicKeyHex);
+        // Explicit test keys replace embedded trust entirely; production builds
+        // contain a fixed current/previous pair. License files never add trust.
+        if(key.empty()){
+            if(std::string(KarizmiLicensePublicKeyHex).size()==64)key=Botan::hex_decode(KarizmiLicensePublicKeyHex);
+            if(previousKey.empty() && std::string(KarizmiLicensePreviousPublicKeyHex).size()==64)previousKey=Botan::hex_decode(KarizmiLicensePreviousPublicKeyHex);
+        }
+        if(!key.empty()){if(key.size()!=32)throw std::runtime_error("Invalid licensing public key");publicKeys_.push_back(std::move(key));}
+        if(!previousKey.empty()){
+            if(previousKey.size()!=32 || publicKeys_.empty())throw std::runtime_error("Invalid previous licensing public key");
+            if(previousKey!=publicKeys_.front())publicKeys_.push_back(std::move(previousKey));
+        }
         if(directory_.empty())directory_=defaultDirectory();protectDirectory(directory_);auto file=directory_/L"state.bin";
         if(std::filesystem::exists(file)){
             if(GetFileAttributesW(file.c_str())&FILE_ATTRIBUTE_REPARSE_POINT)throw std::runtime_error("Licensing state must not be a reparse point");
@@ -77,9 +102,16 @@ LicenseManager::LicenseManager(std::filesystem::path directory,std::vector<uint8
             catch(...){SecureZeroMemory(plain.pbData,plain.cbData);LocalFree(plain.pbData);throw;}
             SecureZeroMemory(plain.pbData,plain.cbData);LocalFree(plain.pbData);
             if(lastUtc_>253402300799ULL || !trialStarted_ || trialStarted_>lastUtc_ || (envelope_.empty() && latestIssued_))throw std::runtime_error("Invalid licensing watermark");
-            if(!envelope_.empty()){license_=verifyLicense(envelope_,publicKey_);if(license_->installation!=installation_ || license_->issued!=latestIssued_)throw std::runtime_error("Inconsistent licensing state");}
-            // Persist v1 migration once; updates/restarts never restart the trial.
-            persist();
+            if(!envelope_.empty()){
+                if(!latestIssued_) throw std::runtime_error("Missing issuance watermark");
+                // Retiring a verification key can invalidate the signed license without
+                // invalidating the protected installation. Never fall back to trial.
+                try { license_=verifyTrustedLicense(envelope_,publicKeys_); }
+                catch(const std::runtime_error& e) { storedLicenseError_=e.what(); }
+                if(license_ && (license_->installation!=installation_ || license_->issued!=latestIssued_))
+                    throw std::runtime_error("Inconsistent licensing state");
+            }
+            if(storedLicenseError_.empty()) persist();
         }else {randomBytes(installation_);lastUtc_=clock_.utc();trialStarted_=lastUtc_;persist();}
         baseUtc_=std::max(lastUtc_,clock_.utc());baseMono_=clock_.monotonic();lastSaved_=lastUtc_;
     }catch(const std::exception& e){error_=e.what();}
@@ -88,7 +120,7 @@ void LicenseManager::persist(){Writer w;w.u32(StoreMagic);w.u16(2);w.bytes(insta
     if(!CryptProtectData(&source,L"Karizmi offline license state",nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&encrypted))throw std::runtime_error("Cannot protect licensing state");erase(w.data);
     try {writeLicenseFile(directory_/L"state.bin",{encrypted.pbData,encrypted.cbData},true);}catch(...){LocalFree(encrypted.pbData);throw;}LocalFree(encrypted.pbData);
 }
-LicenseStatus LicenseManager::evaluate(){LicenseStatus s;s.installation=installation_;s.license=license_;s.configured=publicKey_.size()==32;if(!error_.empty()){s.message="Licensing unavailable: "+error_;return s;}
+LicenseStatus LicenseManager::evaluate(){LicenseStatus s;s.installation=installation_;s.license=license_;s.configured=!publicKeys_.empty();for(const auto& key:publicKeys_)s.verificationKeyIds.push_back(licenseKeyFingerprint(key));if(!error_.empty()){s.message="Licensing unavailable: "+error_;return s;}
     auto wall=clock_.utc(),mono=clock_.monotonic();auto elapsed=mono>=baseMono_?(mono-baseMono_)/1000:0;auto monotonicTime=baseUtc_+elapsed;auto effective=std::max({wall,lastUtc_,monotonicTime});
     s.effectiveUtc=effective;s.clockWarning=wall+ClockTolerance<effective;lastUtc_=effective;
     // Retain fractional elapsed time across frequent checks. Reset the baseline
@@ -97,6 +129,9 @@ LicenseStatus LicenseManager::evaluate(){LicenseStatus s;s.installation=installa
     if(effective>=lastSaved_+60){try{persist();lastSaved_=effective;}catch(const std::exception& e){error_=e.what();s.message="Licensing state cannot be saved; new sessions are blocked";return s;}}
     s.trialEnds=trialStarted_+TeacherTrial;
     if(s.clockWarning){s.phase=LicensePhase::ClockWarning;s.message="Clock verification required: correct Windows date/time before starting new sessions.";}
+    else if(!storedLicenseError_.empty()){
+        s.message="Stored license rejected. "+storedLicenseError_+" Export a request and import a newer signed renewal.";
+    }
     else if(!license_ && effective<s.trialEnds){s.phase=LicensePhase::TrialActive;s.trialActive=true;s.newSessions=true;s.message="Three-day free trial active until "+licenseDate(s.trialEnds)+". A signed license is required afterward.";if(!s.configured)s.message+=" Publisher must configure a verification key before issuing a renewal build.";}
     else if(!s.configured)s.message="Trial ended or activation unavailable. A signed license and a publisher-configured verification key are required for new exams.";
     else if(!license_){s.phase=LicensePhase::TrialExpired;s.message="Three-day free trial ended. Import a signed license to start a new exam.";}
@@ -136,11 +171,11 @@ std::string licenseRemaining(const LicenseStatus& s){
 }
 void LicenseManager::tick(){status();}
 void LicenseManager::exportRequest(const std::filesystem::path& file){std::lock_guard lock(mutex_);if(!error_.empty())throw std::runtime_error(error_);auto bytes=activationRequest(installation_);writeLicenseFile(file,bytes,true);}
-void LicenseManager::importFile(const std::filesystem::path& file){auto bytes=readLicenseFile(file,2048);std::lock_guard lock(mutex_);if(!error_.empty())throw std::runtime_error(error_);auto l=verifyLicense(bytes,publicKey_);if(l.installation!=installation_)throw std::runtime_error("License belongs to a different Teacher installation");auto s=evaluate();if(!error_.empty())throw std::runtime_error(error_);
+void LicenseManager::importFile(const std::filesystem::path& file){auto bytes=readLicenseFile(file,2048);std::lock_guard lock(mutex_);if(!error_.empty())throw std::runtime_error(error_);auto l=verifyTrustedLicense(bytes,publicKeys_);if(l.installation!=installation_)throw std::runtime_error("License belongs to a different Teacher installation");auto s=evaluate();if(!error_.empty())throw std::runtime_error(error_);
     if(l.issued>lastUtc_+ClockTolerance || l.expires+l.grace<=lastUtc_)throw std::runtime_error("License is expired or has a future issue timestamp");
     if(l.issued<latestIssued_ || (l.issued==latestIssued_ && bytes!=envelope_))throw std::runtime_error("Older or conflicting renewal rejected");
     auto old=envelope_;auto oldLicense=license_;auto oldIssued=latestIssued_;envelope_=bytes;license_=l;latestIssued_=l.issued;
-    try{persist();}catch(...){envelope_=std::move(old);license_=oldLicense;latestIssued_=oldIssued;throw;}
+    try{persist();storedLicenseError_.clear();}catch(...){envelope_=std::move(old);license_=oldLicense;latestIssued_=oldIssued;throw;}
 }
 void LicenseManager::requireNew(){std::lock_guard lock(mutex_);auto s=evaluate();if(!s.newSessions)throw std::runtime_error(s.message);}
 bool LicenseManager::admit(const InstanceId& id){std::lock_guard lock(mutex_);if(admitted_.count(id))return true;if(!evaluate().newSessions || admitted_.size()>=10)return false;admitted_.insert(id);return true;}

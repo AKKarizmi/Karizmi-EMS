@@ -21,11 +21,12 @@ public:
     explicit FirewallBroker(Role role) : role_(role) {}
     ~FirewallBroker();
     FirewallResult configure(HWND owner, const FirewallRequest& request);
-    bool running() const { return pipe_ != INVALID_HANDLE_VALUE; }
+    bool running() const { std::lock_guard lock(mutex_); return pipe_ != INVALID_HANDLE_VALUE; }
 private:
     void start(HWND owner);
     Role role_;
     HANDLE pipe_ = INVALID_HANDLE_VALUE, process_ = nullptr;
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
+    bool setupApproved_ = false;
 };
 }

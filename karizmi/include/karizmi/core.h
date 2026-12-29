@@ -18,6 +18,9 @@ using InstanceId = std::array<uint8_t, 16>;
 constexpr uint16_t ProtocolVersion = 3;
 constexpr Tick CodeLifetime = 300000, ConfirmationLifetime = 30000;
 constexpr Tick RecoveryDeadline = UINT64_MAX, HeartbeatInterval = 2000, HeartbeatTimeout = 6000;
+constexpr Tick remainingTime(Tick deadline, Tick sampled) noexcept {
+    return deadline > sampled ? deadline - sampled : 0;
+}
 constexpr uint16_t DiscoveryPort = 45900, BootstrapPort = 45901, StreamPort = 45902;
 void erase(std::span<uint8_t> bytes) noexcept;
 bool equalSecret(std::span<const uint8_t> a, std::span<const uint8_t> b) noexcept;
@@ -52,6 +55,7 @@ public:
     bool beginAttempt(Tick now, bool manual = false);
     void attemptFailed(Tick now);
     bool authenticates(const InstanceId& peer, const Secret& token, Tick now) const;
+    bool advanceRecoveryBase(const InstanceId& peer, const Secret& current, const Secret& confirmed);
     bool prepareRotation(const InstanceId& peer, const Secret& oldToken,
                          const Secret& replacement, Tick now);
     bool finishRotation(const Secret& replacement, Tick now);

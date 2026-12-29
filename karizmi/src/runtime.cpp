@@ -27,7 +27,7 @@ void expect(SecureConnection& channel, Message type, Tick deadline) {
     auto packet = channel.receive(deadline); if (!packet || packet->type != type || !packet->payload.empty()) throw std::runtime_error("Unexpected session state");
 }
 }
-Runtime::Runtime(Role role, Engine& engine, std::shared_ptr<ClassroomResources> classroom,std::shared_ptr<LicenseManager> entitlement) : role_(role), engine_(engine), session_(role), firewall_(role), classroom_(std::move(classroom)), approvals_(role) { randomBytes(instance_); label_ = deviceName();if(role_==Role::Teacher)licensing_=entitlement?std::move(entitlement):(classroom_?classroom_->licensing:std::make_shared<LicenseManager>()); }
+Runtime::Runtime(Role role, Engine& engine, std::shared_ptr<ClassroomResources> classroom,std::shared_ptr<LicenseManager> entitlement,std::wstring approvalNamespace) : role_(role), engine_(engine), session_(role), firewall_(role), classroom_(std::move(classroom)), approvals_(role,std::move(approvalNamespace)) { randomBytes(instance_); label_ = deviceName();if(role_==Role::Teacher)licensing_=entitlement?std::move(entitlement):(classroom_?classroom_->licensing:std::make_shared<LicenseManager>()); }
 Runtime::~Runtime() { shutdown(); }
 void Runtime::shutdown() { if (stop_.exchange(true)) return; suspend(); if (worker_.joinable()) worker_.join(); discovery_.reset(); erase(token_); erase(pendingToken_); erase(previousToken_); }
 void Runtime::status(const std::string& text) { std::lock_guard lock(mutex_); status_ = text; }
@@ -37,11 +37,12 @@ void Runtime::recoveryStage(const char* code,const std::string& text) {
     recoveryTrace_.push_back(std::to_string(now())+" "+status_);
     OutputDebugStringA(("Karizmi recovery: "+status_+"\n").c_str());
 }
-DisplayState Runtime::display() const {
+DisplayState Runtime::display(bool includeTrace) const {
     DisplayState result; result.session = session_.snapshot(); result.code = session_.code(now()); result.expires = session_.codeDeadline();
     std::lock_guard lock(mutex_); result.phrase = phrase_; result.status = status_;
+    if (revocationFailed_) result.status="Monitoring stopped. Windows could not remove saved approval. Sign out before reopening Karizmi.";
     result.awaitingConfirmation = result.session.state == State::Confirming;
-    result.recoveryTrace.assign(recoveryTrace_.begin(),recoveryTrace_.end());
+    if (includeTrace) result.recoveryTrace.assign(recoveryTrace_.begin(),recoveryTrace_.end());
     result.firewallReady = firewallReady_; return result;
 }
 void Runtime::startStudent() {
@@ -50,8 +51,8 @@ void Runtime::startStudent() {
     bootstrap_ = Socket::listen(BootstrapPort); streamListener_ = Socket::listen(StreamPort);
     auto records=approvals_.load();
     if(!records.empty()) { restored_=records.front(); instance_=restored_->local; }
-    discovery_ = std::make_unique<DiscoveryResponder>(instance_, BootstrapPort, label_);
-    if(restored_) { restoreApproval(*restored_); return; }
+    discovery_ = std::make_unique<DiscoveryResponder>(instance_, BootstrapPort, label_, firewallReady_);
+    if(restored_) { restoreApproval(*restored_); restored_.reset(); return; }
     session_.issueCode(generateCode(), now()); worker_ = std::thread([this] { studentLoop(); });
 }
 void Runtime::connectTeacher(const std::string& code) {
@@ -72,18 +73,49 @@ void Runtime::connectTeacher(const Candidate& candidate, const std::string& code
 }
 void Runtime::confirm(bool accept) { decision_ = accept ? 1 : -1; }
 void Runtime::suspend() {
-    preserveApproval_=true;cancel_=true;decision_=-1;
+    {
+        std::lock_guard lock(approvalMutex_);
+        if (!cancel_) preserveApproval_=true;
+        cancel_=true;
+    }
+    decision_=-1;
     engine_.control(false);engine_.releaseInput();
     std::shared_ptr<SecureConnection> channel;{std::lock_guard lock(mutex_);channel=current_;}
     if(channel)channel->stop();
 }
 void Runtime::saveApproval() {
-    if(cancel_ || stop_)return; // Explicit revocation cannot race a late re-save.
+    std::lock_guard lock(approvalMutex_);
+    if (cancel_ || stop_) return;
+    if (revocationFailed_) throw std::runtime_error("Sign out to clear the previous approval.");
     Approval record;record.role=role_;record.local=instance_;record.peer=peer_;record.label=peerLabel_;
     record.address=peerAddress_;record.bootstrap=peerBootstrap_;record.stream=peerStream_;
     record.current=token_;record.pending=pendingToken_;record.previous=previousToken_;
     record.hasPending=havePendingToken_;record.previousDeadline=previousTokenDeadline_;record.inputAvailable=session_.snapshot().controlAvailable;
     if(!approvals_.save(record))throw std::runtime_error("Cannot protect approval for this Windows sign-in session");
+}
+void Runtime::stageRotation(const Secret& proposal, bool authenticatedPending) {
+    // A lost final acknowledgement can leave Student one generation ahead.
+    // Once TLS proves possession of the pending credential, keep that shared
+    // generation as the base before replacing it with a different proposal.
+    if (authenticatedPending && havePendingToken_ && !equalSecret(proposal,pendingToken_)) {
+        if (!session_.advanceRecoveryBase(peer_,token_,pendingToken_))
+            throw std::runtime_error("Reservation changed during recovery");
+        token_=pendingToken_;
+    }
+    pendingToken_=proposal;
+    havePendingToken_=true;
+    saveApproval();
+}
+bool Runtime::admitRestored() {
+    std::lock_guard lock(approvalMutex_);
+    return !cancel_ && !stop_ && licensing_->admit(peer_);
+}
+void Runtime::revokeApproval() {
+    std::lock_guard lock(approvalMutex_);
+    cancel_=true;
+    preserveApproval_=false;
+    if(licensing_) licensing_->revoke(peer_);
+    revocationFailed_=!approvals_.remove(peer_);
 }
 void Runtime::restoreApproval(const Approval& record) {
     if(worker_.joinable())throw std::runtime_error("Session worker already running");
@@ -97,7 +129,7 @@ void Runtime::restoreApproval(const Approval& record) {
 void Runtime::resumeLoop() {
     try {
         while(!stop_ && !cancel_ && !(classroom_?classroom_->ready():firewallReady_.load()))std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        while(!stop_ && !cancel_ && licensing_ && !licensing_->admit(peer_)) {
+        while(!stop_ && !cancel_ && licensing_ && !admitRestored()) {
             status("License required for a new exam: "+licensing_->status().message);
             std::this_thread::sleep_for(std::chrono::milliseconds(250));
         }
@@ -109,8 +141,7 @@ void Runtime::resumeLoop() {
     if(role_==Role::Student && !stop_)studentLoop();
 }
 void Runtime::disconnect() {
-    if(licensing_)licensing_->revoke(peer_);
-    preserveApproval_=false;approvals_.remove(peer_);
+    revokeApproval();
     controlIntent_ = false;
     revokePending_ = false;
     cancel_ = true; decision_ = -1; requestedControl_ = -1;
@@ -147,6 +178,7 @@ void Runtime::requestControl(bool enabled) {
 }
 void Runtime::frameReceived() { session_.frame(now()); }
 void Runtime::setupFirewall(HWND owner, bool remove) {
+    if (remove) firewallReady_ = false;
     FirewallRequest request;
     if (!remove) {
         auto state = session_.snapshot().state;
@@ -154,11 +186,11 @@ void Runtime::setupFirewall(HWND owner, bool remove) {
         std::lock_guard lock(mutex_); strncpy_s(request.peer, peerAddress_.c_str(), _TRUNCATE);
     }
     auto result = classroom_ ? classroom_->setup(owner,remove) : firewall_.configure(owner, request);
-    if (!result.error) firewallReady_ = !remove;
+    if (remove || !result.error) firewallReady_=!remove;
     int size = WideCharToMultiByte(CP_UTF8, 0, result.message, -1, nullptr, 0, nullptr, nullptr);
     std::string message(size, '\0'); WideCharToMultiByte(CP_UTF8, 0, result.message, -1, message.data(), size, nullptr, nullptr);
     if (!message.empty()) message.pop_back(); status(message);
-    if (remove) disconnect();
+    if (remove) { disconnect(); if(result.error) status("Disconnected. Firewall cleanup failed. Retry Remove access."); }
 }
 bool Runtime::firewall(AccessMode mode, const std::string& peer) {
     if (!firewallReady_) { status("Use Set up exam connection before pairing."); return false; }
@@ -166,24 +198,45 @@ bool Runtime::firewall(AccessMode mode, const std::string& peer) {
     auto result = firewall_.configure(nullptr, request); if (result.error) { status("Firewall update failed. Reopen setup; managed restrictions may block access."); return false; } return true;
 }
 void Runtime::endSession(const std::string& reason) {
-    if(licensing_)licensing_->revoke(peer_);
+    {
+        std::lock_guard lock(approvalMutex_);
+        if(licensing_)licensing_->revoke(peer_);
+        if(!preserveApproval_)revocationFailed_=!approvals_.remove(peer_);
+    }
     engine_.control(false); engine_.releaseInput(); engine_.detach();
-    if(!preserveApproval_)approvals_.remove(peer_);
     session_.disconnect(); erase(token_); erase(pendingToken_); erase(previousToken_); previousTokenDeadline_ = 0; havePendingToken_ = false;
     { std::lock_guard lock(mutex_); if (current_) current_->stop(); current_.reset(); phrase_.clear(); peerAddress_.clear(); }
     if (firewallReady_ && !classroom_) { FirewallRequest request; request.mode = AccessMode::Remove; firewall_.configure(nullptr, request); }
     status(reason);
 }
 void Runtime::studentLoop() {
+    std::vector<Adapter> knownAdapters=adapters();
+    Tick nextRefresh=0;
     while (!stop_) {
         try {
             if (cancel_.exchange(false) || session_.expire(now()) || session_.snapshot().state == State::Ended) {
                 endSession("Session ended. A fresh pairing code is available."); session_.issueCode(generateCode(), now());
                 if (firewallReady_) firewall(AccessMode::Bootstrap);
             }
+            if(firewallReady_ && now()>=nextRefresh) {
+                nextRefresh=now()+3000;
+                auto current=adapters();
+                if(current!=knownAdapters) {
+                    if(current.empty()) {
+                        knownAdapters.clear();
+                        status("Waiting for an IPv4 classroom adapter. Discovery will resume automatically.");
+                    } else if(firewall(AccessMode::Bootstrap)) {
+                        knownAdapters=std::move(current);
+                        status("Network changed. Discovery and pairing access refreshed.");
+                    }
+                }
+            }
             std::string address; auto socket = bootstrap_.accept(address, now() + 100);
             if (socket.get() == INVALID_SOCKET) continue;
-            if (!firewallReady_ || !limiter_.acquire(address, now())) continue;
+            if (!firewallReady_) continue;
+            const auto interfaces=adapters();
+            if (std::none_of(interfaces.begin(),interfaces.end(),[&](const auto& a){return onLocalSubnet(a,address);})) continue;
+            if (!limiter_.acquire(address, now())) continue;
             try { initialStudent(std::move(socket), address); limiter_.finish(address, now(), true); }
             catch (const std::exception&) {
                 limiter_.finish(address, now(), false);
@@ -226,8 +279,13 @@ Secret Runtime::receiveSecret(SecureConnection& channel, Message type, Tick dead
 }
 void Runtime::establish(PairedCandidate pair, bool student) {
     if (!confirmPair(pair)) throw std::runtime_error("Pairing was declined, expired, or cancelled.");
-    if(!student && !licensing_->admit(pair.peer))throw std::runtime_error("License does not permit a new student session");
-    peer_ = pair.peer; peerLabel_=pair.label; peerBootstrap_ = pair.endpoint.port ? pair.endpoint.port : BootstrapPort;
+    {
+        std::lock_guard lock(approvalMutex_);
+        if(cancel_ || stop_) throw std::runtime_error("Pairing cancelled");
+        if(!student && !licensing_->admit(pair.peer))throw std::runtime_error("License does not permit a new student session");
+        peer_ = pair.peer;
+    }
+    peerLabel_=pair.label; peerBootstrap_ = pair.endpoint.port ? pair.endpoint.port : BootstrapPort;
     auto ticket = pair.channel->exporter("screen transport"); Wipe wipe{ticket};
     std::shared_ptr<SecureConnection> stream;
     if (student) {
@@ -292,7 +350,7 @@ void Runtime::activeLoop(std::shared_ptr<SecureConnection> stream) {
             recoveryStage("R120","Active transport failed; retaining approval for authenticated recovery.");
             stream->stop();
         }
-        if(stream->peerDisconnected()) { cancel_=true;preserveApproval_=false;approvals_.remove(peer_); }
+        if(stream->peerDisconnected()) revokeApproval();
         if(cancel_ && !preserveApproval_)stream->flush(now()+1000);
         engine_.control(false); engine_.releaseInput(); engine_.detach(); stream->stop();
         if (cancel_ || stop_) { endSession("Disconnected. A fresh code is required for a new pairing."); return; }
@@ -300,7 +358,7 @@ void Runtime::activeLoop(std::shared_ptr<SecureConnection> stream) {
         status("Interrupted: monitoring unavailable. Retrying until Disconnect or Exit. If the peer has exited, disconnect here to release the reservation.");
         recoveryStage("R020","Discovering reserved peer; monitoring unavailable.");
         stream = role_ == Role::Student ? recoverStudent() : recoverTeacher();
-        if (!stream) { endSession("Recovery timed out. Monitoring ended; use a fresh student code."); return; }
+        if (!stream) { endSession("Recovery cancelled. Monitoring ended."); return; }
         { std::lock_guard lock(mutex_); current_ = stream; }
     }
 }
@@ -308,7 +366,8 @@ void Runtime::activeLoop(std::shared_ptr<SecureConnection> stream) {
 // TLS tickets. The new token is committed only after an authenticated exchange.
 std::shared_ptr<SecureConnection> Runtime::recoverStudent() {
     auto deadline = session_.snapshot().deadline;
-    Tick refreshAccess = 0;
+    Tick refreshAccess = 0, recheckRules = 0;
+    std::vector<Adapter> scopedAdapters;
     bool accessReady = false;
     while (now() < deadline && !cancel_ && !stop_) {
         try {
@@ -316,14 +375,24 @@ std::shared_ptr<SecureConnection> Runtime::recoverStudent() {
             // subnet and local-address scopes after adapters/IPs return, without
             // discarding approval or widening screen access.
             if(now() >= refreshAccess) {
-                accessReady = firewall(AccessMode::Recovery);
+                auto current = adapters();
+                if (current.empty()) accessReady = false;
+                else if (!accessReady || !refreshAccess || current != scopedAdapters || now() >= recheckRules) {
+                    accessReady = firewall(AccessMode::Recovery);
+                    if (accessReady) {
+                        scopedAdapters = std::move(current);
+                        recheckRules = now() + 10000;
+                    }
+                }
                 refreshAccess = now() + 1000;
                 if(!accessReady) recoveryStage("R105","Recovery access unavailable; waiting for network/firewall readiness. Approval retained; retrying in one second.");
             }
             if(!accessReady) { std::this_thread::sleep_for(std::chrono::milliseconds(100)); continue; }
             std::string address; auto socket = bootstrap_.accept(address, std::min(deadline, now() + 100));
             if (socket.get() == INVALID_SOCKET) continue;
-            auto hello = readPacket(socket, std::min(deadline, now() + 2000));
+            const auto interfaces=adapters();
+            if(std::none_of(interfaces.begin(),interfaces.end(),[&](const auto& a){return onLocalSubnet(a,address);})) continue;
+            auto hello = readPacket(socket, std::min(deadline, now() + 2000),64);
             if (hello.type != Message::ReconnectHello || hello.sequence != 0 || hello.payload.size() != 64 || !equalSecret(std::span(hello.payload).first(16), peer_) || !equalSecret(std::span(hello.payload).subspan(16,16), instance_)) continue;
             const auto claimed = std::span(hello.payload).subspan(32);
             const Secret* authentication = nullptr;
@@ -333,7 +402,10 @@ std::shared_ptr<SecureConnection> Runtime::recoverStudent() {
             if (!authentication) continue;
             recoveryStage("R030","Authenticating reserved Teacher.");
             auto channel = std::make_shared<SecureConnection>(std::move(socket), true, *authentication, "Karizmi-reconnect-v1", std::min(deadline, now() + 5000));
-            if (!havePendingToken_) { randomBytes(pendingToken_); havePendingToken_ = true; saveApproval(); }
+            if (!havePendingToken_) { randomBytes(pendingToken_); havePendingToken_ = true; }
+            // Retry persistence too if the preceding attempt failed during storage.
+            saveApproval();
+            if(cancel_ || stop_) break;
             sendSecret(*channel, Message::Rotate, pendingToken_);
             expect(*channel, Message::RotateAck, std::min(deadline, now() + 5000));
             recoveryStage("R050","Updating access for authenticated address.");
@@ -368,19 +440,31 @@ std::shared_ptr<SecureConnection> Runtime::recoverTeacher() {
             if (!attempt) return {};
             recoveryStage("R020","Checking discovered and previous endpoints.");
             auto candidates = classroom_ ? classroom_->candidates() : discover(std::min(deadline, now() + 1000), cancel_);
-            candidates.insert(candidates.begin(), {peer_, peerAddress_, peerBootstrap_});
+            candidates=recoveryEndpoints(candidates,{peer_,peerAddress_,peerBootstrap_,peerLabel_});
+            const auto interfaces = adapters();
             for (const auto& candidate : candidates) {
                 if (candidate.instance != peer_ || now() >= deadline || cancel_) continue;
-                for (unsigned choice = 0; choice < (havePendingToken_ ? 2u : 1u); ++choice) try {
+                if (std::none_of(interfaces.begin(),interfaces.end(),[&](const auto& a){
+                        return onLocalSubnet(a,candidate.address);
+                    })) {
+                    recoveryStage("R021","Endpoint is outside the current LAN. Waiting for rediscovery.");
+                    continue;
+                }
+                const bool tryPending=havePendingToken_;
+                for (unsigned choice=0; choice<(tryPending?2u:1u) && !cancel_ && !stop_; ++choice) try {
+                    const bool usePending=tryPending && choice==0;
+                    const Secret& credential=usePending ? pendingToken_ : token_;
                     recoveryStage("R030","Connecting to reserved Student bootstrap endpoint.");
                     auto socket = Socket::connect(candidate.address, candidate.port, std::min(deadline, now() + 2000));
                     recoveryStage("R031","Bootstrap TCP connected; authenticating saved credentials.");
-                    Writer hello; hello.bytes(instance_); hello.bytes(peer_); hello.bytes(tokenIdentifier(choice ? pendingToken_ : token_));
+                    Writer hello; hello.bytes(instance_); hello.bytes(peer_); hello.bytes(tokenIdentifier(credential));
                     sendPacket(socket, {Message::ReconnectHello, 0, hello.data}, std::min(deadline, now() + 2000));
-                    auto channel = std::make_shared<SecureConnection>(std::move(socket), false, choice ? pendingToken_ : token_, "Karizmi-reconnect-v1", std::min(deadline, now() + 5000));
+                    auto channel = std::make_shared<SecureConnection>(std::move(socket), false, credential, "Karizmi-reconnect-v1", std::min(deadline, now() + 5000));
                     recoveryStage("R032","Saved credential authenticated; waiting for rotation proposal.");
                     recoveryStage("R040","Protecting pending credential rotation.");
-                    pendingToken_ = receiveSecret(*channel, Message::Rotate, std::min(deadline, now() + 5000)); havePendingToken_ = true; saveApproval();
+                    auto proposal=receiveSecret(*channel, Message::Rotate, std::min(deadline, now() + 5000));
+                    Wipe wipeProposal{proposal};
+                    stageRotation(proposal,usePending);
                     channel->send(Message::RotateAck); expect(*channel, Message::StreamReady, std::min(deadline, now() + 5000));
                     auto ticket = channel->exporter("screen transport"); Wipe wipe{ticket};
                     recoveryStage("R060","Opening encrypted screen transport.");

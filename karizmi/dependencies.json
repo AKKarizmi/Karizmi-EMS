@@ -1,8 +1,45 @@
 {
   "botan": {
-    "version": "3.13.0",
-    "url": "https://botan.randombit.net/releases/Botan-3.13.0.tar.xz",
-    "sha256": "12f5a8358890bbee82edfe9d2e7769b0a610b6dd0e0698aea13d20a675d84620",
+    "version": "3.14.1",
+    "url": "https://botan.randombit.net/releases/Botan-3.14.1.tar.xz",
+    "sha256": "5b85cba0f014d344eb8e9919aee0a3bdc31e16acb05816410025be9bee1e0930",
     "license": "BSD-2-Clause"
+  },
+  "ports": {
+    "bzip2": {
+      "version": "1.0.8#6",
+      "archive": "bzip2-1.0.8.tar.gz",
+      "sha512": "083f5e675d73f3233c7930ebe20425a533feedeaaa9d8cc86831312a6581cefbe6ed0d08d2fa89be81082f2a5abdabca8b3c080bf97218a1bd59dc118a30b9f3"
+    },
+    "libjpeg-turbo": {
+      "version": "3.1.4.1",
+      "archive": "libjpeg-turbo-libjpeg-turbo-3.1.4.1.tar.gz",
+      "sha512": "5c67fa6a528e35963736e0361ae6952f6f253b74cd31e8795de60a80287b123c4f35a333ca03934011b01f72110c13b26d13320fce2969287428cebde153c730"
+    },
+    "liblzma": {
+      "version": "5.8.3",
+      "archive": "tukaani-project-xz-v5.8.3.tar.gz",
+      "sha512": "8fb5e6a13397d259d8ff7484f9b63f8a6752ff1c63e1a4601170ad8175aadefb5126a1cae7f73370bfc6c2a0b4e1c0bad57a58fc5b781d3f7d45e5a483c091cc"
+    },
+    "libsodium": {
+      "version": "1.0.22",
+      "archive": "jedisct1-libsodium-1.0.22-RELEASE.tar.gz",
+      "sha512": "f8e11ad193037b7b885a40b832da331105f4e5943b74c0297fe07e02a313786016c777aebb094ad1fcf16398e54af545c2d55404c28b371eae5922d1e164ba00"
+    },
+    "minizip-ng": {
+      "version": "4.1.0",
+      "archive": "zlib-ng-minizip-ng-4.1.0.tar.gz",
+      "sha512": "9ea5dde14acd2f7d1efd0e38b11017b679d3aaabac61552f9c5f4c7f45f2563543e0fbb2d74429c6b1b9c37d8728ebc4f1cf0efad5f71807c11bb8a2a681a556"
+    },
+    "zlib": {
+      "version": "1.3.1",
+      "archive": "madler-zlib-v1.3.1.tar.gz",
+      "sha512": "8c9642495bafd6fad4ab9fb67f09b268c69ff9af0f4f20cf15dfc18852ff1f312bd8ca41de761b3f8d8e90e77d79f2ccacd3d4c5b19e475ecf09d021fdfe9088"
+    },
+    "zstd": {
+      "version": "1.5.7",
+      "archive": "facebook-zstd-v1.5.7.tar.gz",
+      "sha512": "26e441267305f6e58080460f96ab98645219a90d290a533410b1b0b1d2f870721c95f8384e342ee647c5e968385a5b7e30c2d04340c37f59b3e6d86762c3260c"
+    }
   }
 }

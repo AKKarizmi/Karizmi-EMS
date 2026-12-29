@@ -73,7 +73,52 @@ int main()try{
         old.issued++;old.expires++;writeLicenseFile(file,sign(old),true);manager.importFile(file);CHECK(manager.status().newSessions);
         std::filesystem::remove(legacyDir/L"state.bin");std::filesystem::remove(legacyDir);std::filesystem::remove(file);
     }
-    for(unsigned minutes:{1u,30u}){
+    // Signing-key rotation preserves the installed v1 license and identity,
+    // then admits a newer short license from the new key. No file adds trust.
+    {
+        auto rotationDir=directory/L"rotation";auto oldPublic=key.raw_public_key_bits(),newPublic=wrong.raw_public_key_bits();
+        InstanceId installation{};LicenseTime trialEnd{};License prior;
+        {
+            LicenseManager original(rotationDir,oldPublic,clock);auto status=original.status();installation=status.installation;trialEnd=status.trialEnds;
+            prior.installation=installation;randomBytes(prior.id);prior.organization="Rotation school";prior.issued=utc;prior.starts=utc;prior.expires=utc+12*86400;
+            auto payload=licensePayload(prior);payload.resize(payload.size()-2);payload[5]=1;Botan::PK_Signer signer(key,rng,"Pure");
+            writeLicenseFile(file,licenseEnvelope(payload,signer.sign_message(payload,rng)));original.importFile(file);
+        }
+        {
+            LicenseManager rotated(rotationDir,newPublic,clock,oldPublic);auto status=rotated.status();CHECK(status.newSessions && status.installation==installation && status.trialEnds==trialEnd && status.license->id==prior.id);
+            License next=prior;randomBytes(next.id);next.issued=utc+1;next.starts=next.issued;next.expires=next.issued+300;next.kind=LicenseKind::Test;next.grace=0;
+            auto payload=licensePayload(next);Botan::PK_Signer signer(wrong,rng,"Pure");auto envelope=licenseEnvelope(payload,signer.sign_message(payload,rng));
+            CHECK(verifyTrustedLicense(envelope,{newPublic,oldPublic}).id==next.id);CHECK(verifyTrustedLicense(envelope,{oldPublic,newPublic}).id==next.id);
+            rejects([&]{verifyLicense(envelope,oldPublic);});rejects([&]{verifyTrustedLicense(envelope,{});});rejects([&]{verifyTrustedLicense(envelope,{newPublic,std::vector<uint8_t>(31)});});rejects([&]{verifyTrustedLicense(envelope,{newPublic,oldPublic,newPublic});});
+            auto broken=envelope;broken.back()^=1;writeLicenseFile(invalid,broken);rejects([&]{rotated.importFile(invalid);});CHECK(rotated.status().license->id==prior.id);
+            Botan::Ed25519_PrivateKey untrusted(rng);Botan::PK_Signer thirdSigner(untrusted,rng,"Pure");
+            writeLicenseFile(invalid,licenseEnvelope(payload,thirdSigner.sign_message(payload,rng)),true);rejects([&]{rotated.importFile(invalid);});CHECK(rotated.status().license->id==prior.id);
+            auto foreign=next;randomBytes(foreign.installation);auto foreignPayload=licensePayload(foreign);writeLicenseFile(invalid,licenseEnvelope(foreignPayload,signer.sign_message(foreignPayload,rng)),true);rejects([&]{rotated.importFile(invalid);});CHECK(rotated.status().license->id==prior.id);
+            writeLicenseFile(invalid,envelope,true);rotated.importFile(invalid);CHECK(rotated.status().license->id==next.id && !rotated.status().trialActive);
+            rejects([&]{rotated.importFile(file);});CHECK(rotated.status().license->id==next.id);
+            {LicenseManager restarted(rotationDir,newPublic,clock,oldPublic);CHECK(restarted.status().license->id==next.id && restarted.status().installation==installation);}
+            const auto stored=readLicenseFile(rotationDir/L"state.bin",16384);
+            {
+                LicenseManager retired(rotationDir,oldPublic,clock);
+                CHECK(!retired.status().newSessions && !retired.status().trialActive);
+                CHECK(retired.status().message.find("signature")!=std::string::npos);
+                retired.exportRequest(request);
+                CHECK(parseActivationRequest(readLicenseFile(request))==installation);
+                rejects([&]{retired.importFile(invalid);}); // no longer authorized
+                rejects([&]{retired.importFile(file);});    // older than watermark
+                CHECK(readLicenseFile(rotationDir/L"state.bin",16384)==stored);
+                prior.issued=next.issued+1;randomBytes(prior.id);
+                writeLicenseFile(file,sign(prior),true);
+                retired.importFile(file);
+                CHECK(retired.status().newSessions && retired.status().license->id==prior.id);
+            }
+            LicenseManager restarted(rotationDir,oldPublic,clock);
+            CHECK(restarted.status().newSessions && restarted.status().installation==installation);
+            std::filesystem::remove(request);
+        }
+        std::filesystem::remove(rotationDir/L"state.bin");std::filesystem::remove(rotationDir);std::filesystem::remove(file);std::filesystem::remove(invalid);
+    }
+    for(unsigned minutes:{1u,5u,30u}){
         auto shortDir=directory/("short-"+std::to_string(minutes));LicenseTime now=utc;Tick ticks=1000;
         LicenseClock shortClock{[&]{return now;},[&]{return ticks;}};
         LicenseManager manager(shortDir,publicKey,shortClock);License shortLicense;

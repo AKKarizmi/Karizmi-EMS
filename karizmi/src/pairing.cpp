@@ -11,9 +11,7 @@ void require(const Packet& packet, Message type, uint64_t sequence) {
 }
 InstanceId readId(Reader& r) { auto b = r.bytes(16); InstanceId id{}; std::copy(b.begin(), b.end(), id.begin()); return id; }
 std::string safeLabel(const std::string& label) {
-    if (label.empty() || label.size() > 128 || std::any_of(label.begin(), label.end(), [](unsigned char c) { return c < 32 || c == 127; })) throw std::runtime_error("Invalid device label");
-    // UTF-8 validation also rejects overlong sequences and invalid codepoints.
-    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, label.data(), int(label.size()), nullptr, 0)) throw std::runtime_error("Invalid device label encoding");
+    if (!validDeviceLabel(label)) throw std::runtime_error("Invalid device label");
     return label;
 }
 std::string readIdentity(SecureConnection& channel, const InstanceId& expected, Tick deadline) {

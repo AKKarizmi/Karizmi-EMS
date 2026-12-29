@@ -25,7 +25,7 @@ struct DisplayState {
 // window work to their UI thread; no UI callback holds a session mutex.
 class Runtime {
 public:
-    Runtime(Role role, Engine& engine, std::shared_ptr<ClassroomResources> classroom = {}, std::shared_ptr<LicenseManager> entitlement = {});
+    Runtime(Role role, Engine& engine, std::shared_ptr<ClassroomResources> classroom = {}, std::shared_ptr<LicenseManager> entitlement = {}, std::wstring approvalNamespace = {});
     ~Runtime();
     void shutdown();
     void suspend();
@@ -40,7 +40,7 @@ public:
     bool controlRevocationPending() const { return revokePending_; }
     void frameReceived();
     void setupFirewall(HWND owner, bool remove);
-    DisplayState display() const;
+    DisplayState display(bool includeTrace=false) const;
 private:
     friend struct RuntimeRecoveryTest;
     void studentLoop();
@@ -78,11 +78,17 @@ private:
     std::shared_ptr<ClassroomResources> classroom_;
     std::shared_ptr<LicenseManager> licensing_;
     std::optional<Candidate> target_;
+    // Serialize approval writes, admissions and explicit revocation. Never
+    // hold this lock over a socket wait, engine callback or a worker join.
+    std::mutex approvalMutex_;
     ApprovalStore approvals_;
-    std::atomic_bool preserveApproval_=false;
+    std::atomic_bool preserveApproval_=false, revocationFailed_=false;
     std::string peerLabel_;
     std::optional<Approval> restored_;
     void saveApproval();
+    void stageRotation(const Secret& proposal, bool authenticatedPending);
+    bool admitRestored();
+    void revokeApproval();
     void resumeLoop();
     void recoveryStage(const char* code,const std::string& text);
     std::deque<std::string> recoveryTrace_;

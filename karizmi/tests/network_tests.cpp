@@ -21,6 +21,38 @@ struct RuntimeRecoveryTest {
         void control(bool) override {}
         void releaseInput() override {}
     };
+    static void interruptedRotation(std::shared_ptr<LicenseManager> license) {
+        const auto scope=L"LostCommit-"+std::to_wstring(GetCurrentProcessId());
+        IdleEngine engine;
+        Runtime runtime(Role::Teacher,engine,{},license,scope);
+        auto& store=runtime.approvals_;
+        store.clear();
+        randomBytes(runtime.peer_);
+        randomBytes(runtime.token_);
+        runtime.peerLabel_="Rotation test";
+        runtime.peerAddress_="192.0.2.8";
+        runtime.session_.restoreReservation(runtime.peer_,runtime.peerLabel_,runtime.token_,true,now());
+        Secret first{},second{}; randomBytes(first); randomBytes(second);
+        runtime.stageRotation(first,false);
+        auto initial=store.load();
+        CHECK(initial.size()==1 && initial.front().current==runtime.token_ && initial.front().pending==first);
+        runtime.stageRotation(first,true); // same transaction, ACK lost before commit
+        CHECK(runtime.token_==initial.front().current);
+        runtime.stageRotation(second,true); // Student committed, final ready message was lost
+        ApprovalStore reopened(Role::Teacher,scope);
+        const auto saved=reopened.load();
+        CHECK(saved.size()==1 && saved.front().current==first && saved.front().pending==second);
+        CHECK(runtime.session_.authenticates(runtime.peer_,first,now()));
+        CHECK(runtime.session_.snapshot().state==State::Recovering && !runtime.session_.snapshot().control);
+        CHECK(runtime.admitRestored());
+        auto concurrent=std::async(std::launch::async,[&]{runtime.saveApproval();});
+        runtime.disconnect();
+        concurrent.get();
+        runtime.saveApproval();
+        CHECK(!runtime.admitRestored() && reopened.load().empty());
+        CHECK(!runtime.session_.authenticates(runtime.peer_,first,now()));
+        erase(first); erase(second);
+    }
     static void unavailableAccessRetainsReservation() {
         IdleEngine engine;Runtime runtime(Role::Student,engine);
         InstanceId peer{};Secret token{};randomBytes(peer);randomBytes(token);
@@ -62,7 +94,7 @@ struct RuntimeRecoveryTest {
         while(now()<deadline) {
             auto state=runtime.display();
             recovering=state.session.state==State::Recovering;
-            for(const auto& stage:state.recoveryTrace)if(stage.find(" R120 ")!=std::string::npos)recorded=true;
+            for(const auto& stage:runtime.display(true).recoveryTrace)if(stage.find(" R120 ")!=std::string::npos)recorded=true;
             if(recovering && recorded)break;
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
@@ -88,10 +120,18 @@ static std::pair<Socket, Socket> socketPair() {
     CHECK(ioctlsocket(client.get(), FIONBIO, &enabled) == 0); CHECK(ioctlsocket(server.get(), FIONBIO, &enabled) == 0);
     return {std::move(client), std::move(server)};
 }
-int main() try {
+#include "transport_benchmark.h"
+int main(int argc,char** argv) try {
+    if(argc==2 && std::string_view(argv[1])=="--benchmark") return benchmarkTransports();
+    CHECK(argc==1);
     TestLicenseStorage licenseStorage;
     Network network; Secret key{}; randomBytes(key);
     RuntimeRecoveryTest::unavailableAccessRetainsReservation();
+    RuntimeRecoveryTest::interruptedRotation(licenseStorage.manager);
+    FirewallBroker idle(Role::Student);
+    CHECK(idle.configure(nullptr,FirewallRequest{}).error!=0 && !idle.running());
+    FirewallRequest refresh; refresh.mode=AccessMode::Recovery;
+    CHECK(idle.configure(nullptr,refresh).error == ERROR_ACCESS_DENIED && !idle.running());
     {
         auto pair=socketPair();
         auto task=std::async(std::launch::async,[&]{return std::make_unique<SecureConnection>(std::move(pair.second),true,key,"runtime-failure-test",now()+5000);});
@@ -107,8 +147,12 @@ int main() try {
         CHECK(records[0].local==record.local && records[0].peer==record.peer && equalSecret(records[0].current,record.current) && equalSecret(records[0].pending,record.pending) && records[0].hasPending);
         ApprovalStore otherRole(Role::Student,testNamespace);CHECK(otherRole.load().empty());
         record.label="bad\nlabel";CHECK(!restored.save(record));
-        restored.remove(record.peer);CHECK(restored.load().empty());restored.clear();otherRole.clear();
+        CHECK(restored.remove(record.peer));CHECK(restored.remove(record.peer));CHECK(restored.load().empty());
+        ApprovalStore invalidScope(Role::Teacher,L"invalid/test");
+        CHECK(!invalidScope.remove(record.peer));
+        restored.clear();otherRole.clear();
         record.label="Bounded PC";
+        record.stream=12345;CHECK(!restored.save(record));record.stream=StreamPort;
         for(unsigned index=0;index<11;++index) { record.peer[0]=uint8_t(index);CHECK(restored.save(record)==(index<10)); }
         CHECK(restored.load().size()==10);restored.clear();
     }
@@ -146,6 +190,33 @@ int main() try {
     auto pending = std::async(std::launch::async, [&] { uint8_t byte; return client.readRfb(&byte, 1, now() + 30000); });
     server->stop(); CHECK(pending.wait_for(std::chrono::seconds(2)) == std::future_status::ready); CHECK(pending.get() == -1);
     CHECK(!client.alive());
+    // Keep malicious or buggy authenticated producers bounded without
+    // allocating an entire framebuffer in a unit test.
+    for (const bool overflow : {false,true}) {
+        auto pair=socketPair();
+        auto task=std::async(std::launch::async,[&]{
+            return std::make_unique<SecureConnection>(std::move(pair.second),true,key,"queue-test",now()+5000);
+        });
+        SecureConnection producer(std::move(pair.first),false,key,"queue-test",now()+5000);
+        auto consumer=task.get();
+        const std::vector<uint8_t> tooLarge(MaxPayload+1);
+        bool rejectedSize=false;
+        try { producer.send(Message::Rfb,tooLarge); }
+        catch (const std::runtime_error&) { rejectedSize=true; }
+        CHECK(rejectedSize && producer.alive());
+        if (overflow) {
+            for (int index=0;index<64;++index) producer.send(Message::ReleaseInput);
+            // Use an RFB byte as a delivery barrier without consuming the controls.
+            CHECK(producer.writeRfb(permission.data(),1));
+            uint8_t pixel=0;
+            CHECK(consumer->readRfb(&pixel,1,now()+3000)==1 && pixel==1);
+            CHECK(consumer->alive());
+            producer.send(Message::ReleaseInput);
+        } else {
+            producer.send(Message::Rfb); // a zero-length screen block must be rejected
+        }
+        CHECK(!consumer->rfbReadable(now()+3000) && !consumer->alive());
+    }
     // A wrong reconnect/transport secret cannot establish a session.
     auto rejected = socketPair(); auto wrong = key; wrong[0] ^= 1;
     auto rejectedServer = std::async(std::launch::async, [&] {
@@ -158,9 +229,25 @@ int main() try {
     CHECK(failed); CHECK(rejectedServer.get());
     CHECK(validDeviceLabel("PC-001")); CHECK(!validDeviceLabel(""));
     CHECK(!validDeviceLabel(std::string(129,'x'))); CHECK(!validDeviceLabel("spoof\nname")); CHECK(!validDeviceLabel("\xff"));
+    CHECK(!validDeviceLabel("   ") && !validDeviceLabel("PC-\xe2\x80\xae"));
+    Adapter local{"192.168.1.2","192.168.1.255","192.168.1.0/24",5};
+    CHECK(onLocalSubnet(local,"192.168.1.3") && !onLocalSubnet(local,"192.168.2.3"));
+    CHECK(!onLocalSubnet(local,"192.168.1.255") && !onLocalSubnet(local,"192.168.1.0"));
+    CHECK(DiscoveryResponder::permitsQuery(true,{local},"192.168.1.3"));
+    CHECK(!DiscoveryResponder::permitsQuery(false,{local},"192.168.1.3"));
+    CHECK(!DiscoveryResponder::permitsQuery(true,{},"192.168.1.3"));
+    CHECK(!DiscoveryResponder::permitsQuery(true,{local},"192.168.2.3"));
+    local.subnet="0.0.0.0/0";CHECK(!onLocalSubnet(local,"192.168.1.4"));
     DiscoveryCatalog catalog;
     Candidate hint{{},"192.168.1.2",BootstrapPort,"PC-001"}; catalog.observe({hint},100);
+    const auto savedHint=hint;
+    CHECK(recoveryEndpoints({hint},savedHint).size()==1);
     hint.address="192.168.1.3"; catalog.observe({hint},200);
+    auto changed=recoveryEndpoints(catalog.current(200),savedHint);
+    CHECK(changed.size()==2 && changed[0].address==hint.address && changed[1].address==savedHint.address);
+    auto spoof=hint;spoof.instance[0]=42;
+    CHECK(recoveryEndpoints({spoof},savedHint).size()==1);
+    spoof=hint;spoof.port=443;CHECK(recoveryEndpoints({spoof},savedHint).size()==1);
     CHECK(catalog.current(200).size()==1); CHECK(catalog.current(200)[0].address==hint.address);
     CHECK(catalog.current(15199).size()==1); CHECK(catalog.current(15200).empty());
     std::vector<Candidate> flood;
@@ -185,13 +272,17 @@ int main() try {
     for(unsigned i=0;i<10;++i) { uint8_t pixel=uint8_t(i); CHECK(students[i]->writeRfb(&pixel,1)); }
     for(unsigned i=0;i<10;++i) { uint8_t pixel=255; CHECK(teachers[i]->readRfb(&pixel,1,now()+5000)==1); CHECK(pixel==i); }
     teachers[3]->send(Message::ControlRequest,permission);
-    CHECK(students[3]->receive(now()+5000)->type==Message::ControlRequest);
+    auto requested=students[3]->receive(now()+5000);
+    CHECK(requested && requested->type==Message::ControlRequest);
     for(unsigned i=0;i<10;++i) if(i!=3) CHECK(!students[i]->receive(now()+10));
     students[3]->stop();
     for(unsigned i=0;i<10;++i) if(i!=3) { CHECK(teachers[i]->alive()); uint8_t pixel=uint8_t(i+10); CHECK(students[i]->writeRfb(&pixel,1)); CHECK(teachers[i]->readRfb(&pixel,1,now()+5000)==1); CHECK(pixel==i+10); }
     teachers[9]->send(Message::Disconnect);CHECK(teachers[9]->flush(now()+3000));
     auto goodbye=students[9]->receive(now()+3000);CHECK(goodbye && goodbye->type==Message::Disconnect && students[9]->peerDisconnected());
     FirewallRequest rule; CHECK(validateFirewallRequest(rule));
+    rule.discovery++; CHECK(!validateFirewallRequest(rule));rule.discovery=DiscoveryPort;
+    rule.bootstrap++; CHECK(!validateFirewallRequest(rule));rule.bootstrap=BootstrapPort;
+    rule.stream++; CHECK(!validateFirewallRequest(rule));rule.stream=StreamPort;
     rule.mode = AccessMode::Session; CHECK(!validateFirewallRequest(rule));
     strcpy_s(rule.peer, "192.168.1.20"); CHECK(validateFirewallRequest(rule));
     strcpy_s(rule.peer, "192.168.1.0/24"); CHECK(!validateFirewallRequest(rule));

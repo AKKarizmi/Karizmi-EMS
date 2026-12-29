@@ -15,6 +15,8 @@ static void connected(Session& s, Tick now = 0) {
     CHECK(s.code(now).empty()); CHECK(!s.snapshot().control);
 }
 int main() try {
+    CHECK(remainingTime(100,101)==0 && remainingTime(100,100)==0 && remainingTime(101,100)==1);
+    CHECK(!parseAddress("192.168.001.020"));
     CHECK(validCode("00001234")); CHECK(!validCode("1234567")); CHECK(!validCode("1234567x"));
     CHECK(parseAddress("192.168.1.2")); CHECK(!parseAddress("192.168.1.2/24"));
     CHECK(!parseAddress("127.0.0.1")); CHECK(!parseAddress("224.0.0.1")); CHECK(!parseAddress("1.2.3.256"));
@@ -39,6 +41,21 @@ int main() try {
     CHECK(s.snapshot().state==State::Recovering && !s.snapshot().control);
     CHECK(s.authenticates(peer,next,1001));CHECK(!s.beginPairing(1001));
     CHECK(s.code(1001).empty());s.disconnect();CHECK(!s.authenticates(peer,next,1002));
+    Session longOutage(Role::Student);connected(longOutage); longOutage.frame(9);
+    CHECK(longOutage.loseConnection(10));Tick retryTime=10;
+    for(auto delay:{1000,2000,4000,8000,10000,10000}) {
+        CHECK(longOutage.beginAttempt(retryTime));
+        longOutage.attemptFailed(retryTime);retryTime+=delay;
+        CHECK(!longOutage.beginAttempt(retryTime-1));
+        CHECK(longOutage.snapshot().nextAttempt==retryTime);
+    }
+    CHECK(longOutage.beginAttempt(90000));
+    CHECK(longOutage.prepareRotation(peer,token,next,90001));
+    CHECK(longOutage.finishRotation(next,90002) && !longOutage.snapshot().lastFrame);
+    CHECK(longOutage.loseConnection(90003));
+    CHECK(longOutage.authenticates(peer,token,90004));
+    CHECK(!longOutage.authenticates(peer,token,90002+ConfirmationLifetime));
+    CHECK(longOutage.authenticates(peer,next,90002+ConfirmationLifetime));
     Session race(Role::Student); CHECK(race.issueCode("12345678", 0)); CHECK(race.beginPairing(0));
     std::atomic<int> winners = 0;
     std::vector<std::thread> threads;

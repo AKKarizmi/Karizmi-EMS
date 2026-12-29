@@ -1,11 +1,13 @@
 #Requires -RunAsAdministrator
 [CmdletBinding()]
-param()
+param([ValidatePattern('^[A-Za-z0-9_-]+$')][string]$PackageFolder = 'out')
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
-$package = Join-Path $root 'karizmi/out/Student'
-$log = Join-Path $root 'karizmi/build/service-test.log'
-Start-Transcript -LiteralPath $log -Force
+$packageRoot = Join-Path $root "karizmi/$PackageFolder"
+& (Join-Path $PSScriptRoot 'Test-Packages.ps1') -PackageRoot $packageRoot
+$package = Join-Path $packageRoot 'Student'
+$log = Join-Path $root ('karizmi/build/service-test-' + [Guid]::NewGuid().ToString('N') + '.log')
+Start-Transcript -LiteralPath $log -NoClobber
 $installed = $false
 try {
     if (Get-Service -Name KarizmiStudent -ErrorAction SilentlyContinue) { throw 'A service already exists; test will not modify it.' }
@@ -35,6 +37,6 @@ try {
     Write-Host "FAIL: $_"
     throw
 } finally {
-    if ($installed) { & (Join-Path $package 'Uninstall-StudentService.ps1') }
-    Stop-Transcript
+    try { if ($installed) { & (Join-Path $package 'Uninstall-StudentService.ps1') } }
+    finally { Stop-Transcript }
 }
